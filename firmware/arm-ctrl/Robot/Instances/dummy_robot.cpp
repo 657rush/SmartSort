@@ -175,17 +175,28 @@ void DummyRobot::Reboot()
  *  每个关节角度 = 目标角度 - 初始零位偏移
  *  @param _joints 目标关节角度（度）
  */
-void DummyRobot::MoveJoints(DOF6Kinematic::Joint6D_t _joints)
+bool DummyRobot::MoveJoints(DOF6Kinematic::Joint6D_t _joints, uint32_t* dispatched)
 {
-    for (int j = 1; j <= 6; j++)
+    bool allSent = true;
+    if (dispatched)
+        *dispatched = 0;
+    for (int j = 1; j <= 6; ++j)
     {
-        if (IsMotorOnline(j))
+        if (j <= OnlineCount() && motorJ[j]->lastRxTick && HAL_GetTick() - motorJ[j]->lastRxTick < 2000)
         {
-            motorJ[j]->SetAngleWithVelocityLimit(_joints.a[j - 1] - initPose.a[j - 1],
-                                                 dynamicJointSpeeds.a[j - 1]);
-            osDelay(2); // 错峰发送，防止连续6帧塞爆 bxCAN 3 个发送邮箱
+            const float angle = _joints.a[j - 1] - initPose.a[j - 1];
+            const float speed = dynamicJointSpeeds.a[j - 1];
+            if (motorJ[j]->SetAngleWithVelocityLimit(angle, speed) != CAN_TX_QUEUED)
+            {
+                printf("[CAN-TX] J%d target failed\r\n", j);
+                allSent = false;
+                break;
+            }
+            if (dispatched)
+                *dispatched |= 1U << (j - 1);
         }
     }
+    return allSent;
 }
 
 
@@ -335,28 +346,31 @@ bool DummyRobot::MoveL(float _x, float _y, float _z, float _a, float _b, float _
 
 // ======================== 状态更新 ========================
 
-/** 通过广播节点请求更新所有关节角度 */
-void DummyRobot::UpdateJointAngles()
-{
-    motorJ[ALL]->UpdateAngle();
-}
-
-
-/** 关节角度更新回调（CAN接收中断中调用）
- *  更新当前关节角和运动完成标志
- *  jointsStateFlag bit1~bit6: 1=该关节已完成运动
- */
+/** 由任务上下文发布 ISR 校验过的工作区角度 */
 void DummyRobot::UpdateJointAnglesCallback()
 {
-    for (int i = 1; i <= 6; i++)
+    for (int i = 1; i <= 6; ++i)
     {
-        currentJoints.a[i - 1] = motorJ[i]->angle + initPose.a[i - 1];
-
-        if (motorJ[i]->state == CtrlStepMotor::FINISH)
-            jointsStateFlag |= (1 << i);
-        else
-            jointsStateFlag &= ~(1 << i);
+        const uint32_t revision = motorJ[i]->jointRevision;
+        if (revision != motorJ[i]->publishedRevision)
+        {
+            motorJ[i]->publishedRevision = revision;
+            CtrlStepMotor* motor = motorJ[i];
+            motor->state = CtrlStepMotor::RUNNING;
+            motor->UpdateAngleCallback(motor->rawPos, false);
+            __DMB();
+            currentJoints.a[i - 1] = motor->angle + initPose.a[i - 1];
+            if (isfinite(motor->angle))
+                jointsStateFlag &= ~(1U << i);
+        }
     }
+}
+
+void DummyRobot::UpdateJointAngles()
+{
+    // 不再借用广播，避免改变真实设备的节点分配。
+    for (int i = 1; i <= 6; ++i)
+        motorJ[i]->UpdateAngle();
 }
 
 
@@ -467,8 +481,11 @@ void DummyRobot::Resting()
  *         离线的电机明确报告（不"假装成功"）
  *  失能时：用广播帧（不区分在线状态）
  */
-void DummyRobot::SetEnable(bool _enable)
+bool DummyRobot::SetEnable(bool _enable)
 {
+    bool allSent = true;
+    if (!_enable)
+        isEnabled = false;  // 先拒绝新动作；即便断力帧最终 TXOK 超时，也不把后续运动报为成功。
     if (_enable) {
         // 重新扫描一下，刚掉线/刚上电的电机也能被识别
         DiscoverMotors();
@@ -477,19 +494,21 @@ void DummyRobot::SetEnable(bool _enable)
         int enabledCount = 0;
         for (int i = 1; i <= 6; i++) {
             if (IsMotorOnline(i)) {
-                motorJ[i]->SetEnable(true);
-                osDelay(2);   // 错峰避免争邮箱
+                allSent = motorJ[i]->SetEnable(true) && allSent;
                 enabledCount++;
             } else {
                 printf("[Enable] Skip motor %d (offline)\r\n", i);
             }
         }
+        allSent = allSent && enabledCount == 6;
         printf("[Enable] %d/6 motors enabled\r\n", enabledCount);
     } else {
         // 失能一律用广播，不影响在线电机
-        motorJ[ALL]->SetEnable(false);
+        allSent = motorJ[ALL]->SetEnable(false);
+        return allSent;  // 返回是否完成 TXOK；没有确认不等于力已断开。
     }
     isEnabled = _enable;
+    return allSent;
 }
 
 /** 启用/禁用RGB灯 */
@@ -571,61 +590,37 @@ void DummyRobot::SetCommandMode(uint32_t _mode)
 
 // ======================== DummyHand 夹爪控制 ========================
 
-/** 构造：初始化CAN帧头，DLC=8, 标准帧 */
-DummyHand::DummyHand(CAN_HandleTypeDef* _hcan, uint8_t
-_id) :
+DummyHand::DummyHand(CAN_HandleTypeDef* _hcan, uint8_t _id) :
     nodeID(_id), hcan(_hcan)
 {
-    txHeader =
-        {
-            .StdId = 0,
-            .ExtId = 0,
-            .IDE = CAN_ID_STD,
-            .RTR = CAN_RTR_DATA,
-            .DLC = 8,
-            .TransmitGlobalTime = DISABLE
-        };
 }
 
-
-/** 设置夹爪角度（0~30度，0=闭合，30=全开）
- *  CAN功能码: 0x02, 节点ID: 7
- */
 void DummyHand::SetAngle(float _angle)
 {
     if (_angle > 30)_angle = 30;
     if (_angle < 0)_angle = 0;
-
-    uint8_t mode = 0x02;
-    txHeader.StdId = 7 << 7 | mode;
-
-    // Float to Bytes
-    auto* b = (unsigned char*) &_angle;
-    for (int i = 0; i < 4; i++)
-        canBuf[i] = *(b + i);
-
-    CanSendMessage(get_can_ctx(hcan), canBuf, &txHeader);
+    CAN_TxHeaderTypeDef hdr = {};
+    hdr.StdId = (nodeID << 7) | 0x02;
+    hdr.IDE = CAN_ID_STD;
+    hdr.RTR = CAN_RTR_DATA;
+    hdr.DLC = 8;
+    uint8_t buf[8] = {};
+    memcpy(buf, &_angle, sizeof(float));
+    CanSendMessage(get_can_ctx(hcan), buf, &hdr);
 }
 
-
-/** 设置夹爪最大电流（0~1A）
- *  CAN功能码: 0x01, 节点ID: 7
- *  @param _val 电流限制（A），0=释放
- */
 void DummyHand::SetMaxCurrent(float _val)
 {
     if (_val > 1)_val = 1;
     if (_val < 0)_val = 0;
-
-    uint8_t mode = 0x01;
-    txHeader.StdId = 7 << 7 | mode;
-
-    // Float to Bytes
-    auto* b = (unsigned char*) &_val;
-    for (int i = 0; i < 4; i++)
-        canBuf[i] = *(b + i);
-
-    CanSendMessage(get_can_ctx(hcan), canBuf, &txHeader);
+    CAN_TxHeaderTypeDef hdr = {};
+    hdr.StdId = (nodeID << 7) | 0x01;
+    hdr.IDE = CAN_ID_STD;
+    hdr.RTR = CAN_RTR_DATA;
+    hdr.DLC = 8;
+    uint8_t buf[8] = {};
+    memcpy(buf, &_val, sizeof(float));
+    CanSendMessage(get_can_ctx(hcan), buf, &hdr);
 }
 
 
@@ -655,11 +650,7 @@ uint32_t DummyRobot::CommandHandler::Push(const std::string &_cmd)
 
 
 /** 紧急停止：立即广播失能断力，清空命令队列 */
-void DummyRobot::CommandHandler::EmergencyStop()
-{
-    context->SetEnable(false);
-    ClearFifo();
-}
+
 
 
 /** 从FIFO中获取命令字符串
@@ -703,55 +694,103 @@ static void ReplyCommandResult(const char* msg)
     if (uart1StreamOutputPtr) Respond(*uart1StreamOutputPtr, "%s\r\n", msg);
 }
 
-static bool WaitMotionFinish(DummyRobot* ctx, uint32_t timeoutMs = 30000)
+static float AngularDistance(float lhs, float rhs)
+{
+    // 编码器输出有整圈偏置（如 -73° 折叠态），比对关节角时须取到实际目标的最短差。
+    float delta = fmodf(fabsf(lhs - rhs), 360.0f);
+    return delta > 180.0f ? 360.0f - delta : delta;
+}
+
+static const char* WaitMotionFinish(DummyRobot* ctx, uint32_t sentMask, uint32_t timeoutMs = 30000)
 {
     extern volatile bool g_can_rx_verbose;
-    bool prevVerbose = g_can_rx_verbose;
+    const bool prevVerbose = g_can_rx_verbose;
     g_can_rx_verbose = false;
 
-    osDelay(100); // 等待驱动器进入 STATE_RUNNING，避开 0ms 旧 FINISH 误判
-    uint32_t start = HAL_GetTick();
-    bool stopped = false;
+    const uint32_t begin = HAL_GetTick();
+    uint32_t seenMask = 0;
+    uint32_t settledMask[6] = {0};
+    uint32_t settledSince[6] = {0};
+    const char* result = "ok";
+    osDelay(100);  // 请求必须确认才开始计剩余时间；姿态仍须新鲜且收敛。
 
-    while ((HAL_GetTick() - start) < timeoutMs)
+    while (ctx->IsEnabled())
     {
-        if (!ctx->IsEnabled())
+        uint32_t receivedMask[6] = {0};
+        for (int j = 1; j <= 6; ++j)
         {
-            stopped = true;
-            break;
-        }
-
-        for (int j = 1; j <= 6; j++)
-        {
-            if (ctx->IsMotorOnline(j))
+            if (!(sentMask & (1U << (j - 1))))
+                continue;
+            const volatile uint32_t& received = ctx->motorJ[j]->jointRevision;
+            const uint32_t before = received;
+            if (ctx->motorJ[j]->UpdateAngle() != CAN_TX_QUEUED)
             {
-                ctx->motorJ[j]->UpdateAngle();
-                osDelay(2);
-            }
-        }
-        osDelay(40);
-
-        if (!ctx->IsEnabled())
-        {
-            stopped = true;
-            break;
-        }
-
-        bool allDone = true;
-        for (int j = 1; j <= 6; j++)
-        {
-            if (ctx->IsMotorOnline(j) && ctx->motorJ[j]->state != CtrlStepMotor::FINISH)
-            {
-                allDone = false;
+                result = "error motion tx";
                 break;
             }
+            const uint32_t deadline = HAL_GetTick() + 20;
+            while ((int32_t)(deadline - HAL_GetTick()) >= 0 && ctx->IsEnabled())
+            {
+                if (received != before)
+                {
+                    receivedMask[j - 1] = received;
+                    break;
+                }
+                osDelay(1);
+            }
         }
-        if (allDone) break;
+        if (!ctx->IsEnabled() || result[0] == 'e')
+            break;
+        // 发布来自已收到的 0x23，在 task 上下文里写所有共享角度；而到位只使用本次请求的新样本。
+        ctx->UpdateJointAnglesCallback();
+        if (HAL_GetTick() - begin >= timeoutMs)
+        {
+            result = "error motion timeout";
+            break;
+        }
+        for (int j = 1; j <= 6; ++j)
+        {
+            if (!(sentMask & (1U << (j - 1))) || (seenMask & (1U << j)))
+                continue;
+            CtrlStepMotor* motor = ctx->motorJ[j];
+            const float feedback = motor->angle + ctx->initPose.a[j - 1];
+            const float goal = ctx->targetJoints.a[j - 1];
+            if (!receivedMask[j - 1] || motor->jointRevision != receivedMask[j - 1] ||
+                !isfinite(feedback) || !isfinite(goal) ||
+                AngularDistance(feedback, goal) > 0.8f)
+            {
+                settledMask[j] = 0;
+                continue;
+            }
+            if (!(settledMask[j] & (1U << j)))
+                settledSince[j] = HAL_GetTick();
+            settledMask[j] |= (1U << j);
+            // 至少 4 个独立轮询样本、持续 150ms；即使中途超出范围，也重新计时。
+            if ((int32_t)(HAL_GetTick() - settledSince[j] - 150) >= 0 && (settledMask[j] & 0x7FU) == 0x7FU)
+                seenMask |= (1U << j);
+        }
+        if (seenMask == sentMask)
+            break;
     }
 
+    ctx->jointsStateFlag = seenMask;
     g_can_rx_verbose = prevVerbose;
     ctx->UpdateJointPose6D();
-    return !stopped;
+    if (!ctx->IsEnabled())
+        return "stopped";
+    if (result[0] == 'e' && strcmp(result, "error motion timeout") != 0)
+        return result;
+    if (seenMask != sentMask)
+    {
+        printf("[Motion] timeout sent=0x%02X settled=0x%02X\r\n", (unsigned)sentMask, (unsigned)seenMask);
+        for (int j = 1; j <= 6; ++j)
+        {
+            if ((sentMask & (1U << (j - 1))) && !(seenMask & (1U << j)))
+                printf("[Motion] J%d missed/far age=%lums\r\n", j, (unsigned long)(HAL_GetTick() - ctx->motorJ[j]->lastRxTick));
+        }
+        return "error motion timeout";
+    }
+    return "ok";
 }
 
 /** 解析并执行单条命令
@@ -822,18 +861,22 @@ uint32_t DummyRobot::CommandHandler::ParseCommand(const std::string &_cmd)
            context->targetJoints.a[0], context->targetJoints.a[1],
            context->targetJoints.a[2], context->targetJoints.a[3],
            context->targetJoints.a[4], context->targetJoints.a[5]);
-    context->MoveJoints(context->targetJoints);
-
-    if (context->commandMode == COMMAND_TARGET_POINT_SEQUENTIAL ||
-        context->commandMode == COMMAND_CONTINUES_TRAJECTORY)
+    if (!context->IsEnabled())
+        return osMessageQueueGetSpace(commandFifo);
+    uint32_t sentMask = 0;
+    const bool allTxok = context->MoveJoints(context->targetJoints, &sentMask);
+    if (!context->IsEnabled())
+        ReplyCommandResult("stopped");
+    else if (!allTxok)
+        ReplyCommandResult("error motion tx");
+    else if (context->commandMode == COMMAND_TARGET_POINT_SEQUENTIAL ||
+             context->commandMode == COMMAND_CONTINUES_TRAJECTORY)
     {
-        bool finishedOk = WaitMotionFinish(context);
-        ReplyCommandResult(finishedOk ? "ok" : "stopped");
+        // 每个本次实际提交成功的轴都是独立验收对象，不把离线轴默认为成功。
+        ReplyCommandResult(WaitMotionFinish(context, sentMask));
     }
     else
-    {
         ReplyCommandResult("ok");
-    }
 
     return osMessageQueueGetSpace(commandFifo);
 }

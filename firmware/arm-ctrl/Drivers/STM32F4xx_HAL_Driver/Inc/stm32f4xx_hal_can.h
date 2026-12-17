@@ -50,7 +50,10 @@ typedef enum
   HAL_CAN_STATE_LISTENING         = 0x02U,  /*!< CAN receive process is ongoing      */
   HAL_CAN_STATE_SLEEP_PENDING     = 0x03U,  /*!< CAN sleep request is pending        */
   HAL_CAN_STATE_SLEEP_ACTIVE      = 0x04U,  /*!< CAN sleep mode is active            */
-  HAL_CAN_STATE_ERROR             = 0x05U   /*!< CAN error state                     */
+  HAL_CAN_STATE_ERROR             = 0x05U,  /*!< CAN error state                     */
+  HAL_CAN_STATE_TIMEOUT           = 0x06U,  /*!< CAN timeout state                   */
+  HAL_CAN_STATE_BUSY              = 0x07U,  /*!< CAN busy state                      */
+  HAL_CAN_STATE_STOP              = 0x08U,  /*!< CAN stopped state                   */
 
 } HAL_CAN_StateTypeDef;
 

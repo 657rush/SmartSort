@@ -73,8 +73,6 @@ public:
 
 private:
     CAN_HandleTypeDef* hcan;          ///< CAN总线句柄
-    uint8_t canBuf[8];                ///< CAN数据缓冲区（8字节）
-    CAN_TxHeaderTypeDef txHeader;     ///< CAN发送帧头
     float minAngle = 0;               ///< 最小角度限制
     float maxAngle = 45;              ///< 最大角度限制
 };
@@ -211,7 +209,7 @@ public:
     bool MoveL(float _x, float _y, float _z, float _a, float _b, float _c);
 
     /** 发送关节运动指令到电机（实际执行） */
-    void MoveJoints(DOF6Kinematic::Joint6D_t _joints);
+    bool MoveJoints(DOF6Kinematic::Joint6D_t _joints, uint32_t* dispatched = nullptr);
 
     /** 设置关节速度（0~100%）
      *  @param _speed 速度百分比
@@ -239,8 +237,9 @@ public:
 
     /** 全局使能/失能所有电机
      *  @param _enable true=使能，false=失能
+     *  @return true 表示所需使能/失能帧均已收到 TXOK
      */
-    void SetEnable(bool _enable);
+    bool SetEnable(bool _enable);
 
     void SetRGBEnable(bool _enable);       ///< 设置RGB灯使能
     bool GetRGBEnabled();                  ///< 获取RGB灯使能状态
@@ -339,9 +338,7 @@ public:
 
         /** 清空命令队列 */
         void ClearFifo();
-
-        /** 紧急停止：立即停止当前运动，失能电机 */
-        void EmergencyStop();
+        bool Abort(bool disable = false);
 
     private:
         DummyRobot* context;              ///< 父类指针
