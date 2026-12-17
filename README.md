@@ -1,0 +1,57 @@
+# SmartSort — 基于视觉识别的机械臂抓取分拣系统（主线代码仓）
+
+本仓库为毕业设计主线工程仓库，集中管理核心源码与设计文档（已剔除历史备份、模型权重及大体积 STL 网格）。
+
+## 目录结构
+
+```text
+SmartSort/
+├── firmware/
+│   └── arm-ctrl/           # STM32F405 主控主线固件（基于 ref-pid-tune 演进）
+├── vision/
+│   └── hand_demo/          # 香橙派 AIpro（Ascend NPU）视觉推理与推流脚本
+├── cloud/
+│   └── video_demo/         # 阿里云公网服务端（Flask + Waitress + MJPEG 看板）
+├── sim/                    # PyBullet 1:1 真机仿真环境（木子晓汶一代 CAD）
+└── docs/                   # 系统功能与架构设计文档
+```
+
+## 主控固件（`firmware/arm-ctrl/`）
+
+### 编译与烧录（Windows + STM32CubeCLT）
+
+```powershell
+$env:PATH="D:\software\STM32CubeCLT_1.22.0\GNU-tools-for-STM32\bin;D:\software\STM32CubeCLT_1.22.0\CMake\bin;D:\software\STM32CubeCLT_1.22.0\Ninja\bin;$env:PATH"
+cd "D:\code\GraduationProject\SmartSort\firmware\arm-ctrl"
+cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+
+# ST-Link 烧录
+D:\software\STM32CubeCLT_1.22.0\STM32CubeProgrammer\bin\STM32_Programmer_CLI.exe `
+  -c port=SWD mode=normal -w build/robot_arm_ctrl.hex -v -rst
+```
+
+### v1.0 新增 USART1 串口命令（115200，需带 `\r\n`）
+
+| 命令 | 说明 |
+|---|---|
+| `#APPLY_HOME <0\|1..6>` | 将当前机械位置写入驱动板零点偏移并保存至 Flash（`0` 广播到所有在线轴，`1..6` 指定单轴；使能/失能态均可用） |
+| `#REBOOT` | 通过 CAN 广播重启驱动板并复位主控芯片（用于设零点后使多圈状态重新归零生效） |
+
+### 折叠态零位标定四步法（最安全、无运动）
+
+1. **断电手动摆姿**：将机械臂手动摆至折叠休眠态 `REST_POSE (0, -73, 180, 0, 0, 0)`（大臂后仰 -73° 靠稳，小臂折叠平趴在上方，J1/J4/J5/J6 居中）。
+2. **上电**：接通 24V 电源（无需 `!START`，电机保持断力自由状态；如需确认在线节点可等待启动日志或先看串口输出）。
+3. **写零点**：串口发送 `#APPLY_HOME 0`，确认返回 `ok APPLY_HOME ALL (.../6 online) saved`。
+4. **重启生效**：串口发送 `#REBOOT`（或手动断电重启一次），完成零点标定。
+
+## 仿真环境网格恢复（`sim/`）
+
+为保持 Git 仓库轻巧，`sim/model_a_dummy/meshes/*.stl` 未纳入版本跟踪。若需运行 3D 仿真，在已安装 `arm_sim` Conda 环境且保留原始 CAD 目录 `../research/dummy/model/A/STL文件（全）/` 的前提下执行：
+
+```powershell
+$env:PATH="C:\Programs\miniconda3\envs\arm_sim;C:\Programs\miniconda3\envs\arm_sim\Library\bin;C:\Programs\miniconda3\envs\arm_sim\Scripts;$env:PATH"
+python sim\build_model_a_urdf.py
+```
+
+随后直接运行 `sim\启动木子仿真.bat` 即可启动。

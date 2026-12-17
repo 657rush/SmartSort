@@ -1,0 +1,441 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  木子晓汶/普赢真机全套 CAD 模型 (来源: research/dummy/model/A/STL文件（全）)
+  由 build_model_a_urdf.py 自动转换生成，1:1 保留全部真实电机、普赢谐波减速器、同步带与同步轮。
+  关节限位对齐固件 dummy_robot.cpp:
+    J1: ±170°, J2: -73~90°, J3: -55~90°(固件35~180°), J4: ±180°, J5: ±120°, J6: ±720°
+-->
+<robot name="model_a_dummy_v1">
+
+  <material name="muzi_purple"><color rgba="0.39 0.23 0.56 1.0"/></material>
+  <material name="muzi_blue"><color rgba="0.33 0.45 0.68 1.0"/></material>
+  <material name="silver_metal"><color rgba="0.82 0.85 0.89 1.0"/></material>
+  <material name="motor_black"><color rgba="0.11 0.12 0.14 1.0"/></material>
+  <material name="pcb_green"><color rgba="0.08 0.52 0.28 1.0"/></material>
+  <material name="belt_black"><color rgba="0.07 0.08 0.10 1.0"/></material>
+  <material name="j4_red_cap"><color rgba="0.68 0.16 0.18 1.0"/></material>
+  <material name="gripper_dark"><color rgba="0.22 0.25 0.30 1.0"/></material>
+  <material name="gripper_accent"><color rgba="0.18 0.52 0.85 1.0"/></material>
+
+  <link name="world"/>
+  <joint name="world_joint" type="fixed">
+    <parent link="world"/>
+    <child link="base_link"/>
+    <origin xyz="0.0 0.0 0.0" rpy="0 0 0"/>
+  </joint>
+
+  <!-- 底座 base_link (紫) -->
+  <link name="base_link">
+    <inertial>
+      <origin xyz="0.0 0.0 0.05" rpy="0 0 0"/>
+      <mass value="3.4"/>
+      <inertia ixx="0.0063" iyy="0.0064" izz="0.0067" ixy="0" iyz="0" ixz="0"/>
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry><mesh filename="meshes/base_body.stl"/></geometry>
+      <material name="muzi_purple"/>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry><mesh filename="meshes/base_col.stl"/></geometry>
+    </collision>
+  </link>
+
+  <!-- 连杆 1 (J1 腰部转台，钢蓝) -->
+  <link name="link1">
+    <inertial>
+      <origin xyz="0.01 0.0 0.015" rpy="0 0 0"/>
+      <mass value="0.40"/>
+      <inertia ixx="0.0002" iyy="0.0002" izz="0.00025" ixy="0" iyz="0" ixz="0"/>
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry><mesh filename="meshes/link1_body.stl"/></geometry>
+      <material name="muzi_blue"/>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry><mesh filename="meshes/link1_col.stl"/></geometry>
+    </collision>
+  </link>
+
+  <!-- 连杆 2 (J2&J3 大臂 L=0.146m，紫) -->
+  <link name="link2">
+    <inertial>
+      <origin xyz="0.0 0.0 0.073" rpy="0 0 0"/>
+      <mass value="0.96"/>
+      <inertia ixx="0.0038" iyy="0.0038" izz="0.0005" ixy="0" iyz="0" ixz="0"/>
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry><mesh filename="meshes/link2_body.stl"/></geometry>
+      <material name="muzi_purple"/>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry><mesh filename="meshes/link2_col.stl"/></geometry>
+    </collision>
+  </link>
+
+  <!-- 连杆 3 (J4 肘部 D=0.052m，钢蓝) -->
+  <link name="link3">
+    <inertial>
+      <origin xyz="0.0 0.0 0.03" rpy="0 0 0"/>
+      <mass value="0.38"/>
+      <inertia ixx="0.00033" iyy="0.00037" izz="0.00015" ixy="0" iyz="0" ixz="0"/>
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry><mesh filename="meshes/link3_body.stl"/></geometry>
+      <material name="muzi_blue"/>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry><mesh filename="meshes/link3_col.stl"/></geometry>
+    </collision>
+  </link>
+
+  <!-- 连杆 4 (J5 小臂 L=0.117m，钢蓝) -->
+  <link name="link4">
+    <inertial>
+      <origin xyz="0.07 0.0 0.0" rpy="0 0 0"/>
+      <mass value="0.44"/>
+      <inertia ixx="0.00012" iyy="0.0011" izz="0.0011" ixy="0" iyz="0" ixz="0"/>
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry><mesh filename="meshes/link4_body.stl"/></geometry>
+      <material name="muzi_blue"/>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry><mesh filename="meshes/link4_col.stl"/></geometry>
+    </collision>
+  </link>
+
+  <!-- 连杆 5 (J6 腕部 U 形架，紫) -->
+  <link name="link5">
+    <inertial>
+      <origin xyz="0.035 0.0 0.0" rpy="0 0 0"/>
+      <mass value="0.14"/>
+      <inertia ixx="0.00004" iyy="0.00015" izz="0.00015" ixy="0" iyz="0" ixz="0"/>
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry><mesh filename="meshes/link5_body.stl"/></geometry>
+      <material name="muzi_purple"/>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry><mesh filename="meshes/link5_col.stl"/></geometry>
+    </collision>
+  </link>
+
+  <!-- 连杆 6 (末端银色法兰盘) -->
+  <link name="link6">
+    <inertial>
+      <origin xyz="0.012 0.0 0.0" rpy="0 0 0"/>
+      <mass value="0.015"/>
+      <inertia ixx="1e-6" iyy="1e-6" izz="1e-6" ixy="0" iyz="0" ixz="0"/>
+    </inertial>
+    <visual>
+      <origin xyz="0.015 0.0 0.0" rpy="0 1.5707963268 0"/>
+      <geometry><cylinder radius="0.012" length="0.006"/></geometry>
+      <material name="silver_metal"/>
+    </visual>
+  </link>
+
+  <!-- 末端 TCP 参考点 ee_link (+Z 沿法兰外法线指向工件) -->
+  <link name="ee_link">
+    <inertial>
+      <origin xyz="0 0 -0.02" rpy="0 0 0"/>
+      <mass value="0.025"/>
+      <inertia ixx="2e-6" iyy="2e-6" izz="2e-6" ixy="0" iyz="0" ixz="0"/>
+    </inertial>
+    <visual>
+      <origin xyz="0 0 -0.034" rpy="0 0 0"/>
+      <geometry><box size="0.038 0.018 0.016"/></geometry>
+      <material name="gripper_dark"/>
+    </visual>
+  </link>
+
+  <link name="ee_finger_left_vis">
+    <inertial><origin xyz="0 0 0"/><mass value="0.0001"/><inertia ixx="1e-8" iyy="1e-8" izz="1e-8" ixy="0" iyz="0" ixz="0"/></inertial>
+    <visual><origin xyz="0 0 0"/><geometry><box size="0.005 0.010 0.026"/></geometry><material name="gripper_accent"/></visual>
+  </link>
+  <joint name="ee_finger_left_joint" type="fixed">
+    <parent link="ee_link"/><child link="ee_finger_left_vis"/>
+    <origin xyz="-0.015 0 -0.013" rpy="0 0 0"/>
+  </joint>
+
+  <link name="ee_finger_right_vis">
+    <inertial><origin xyz="0 0 0"/><mass value="0.0001"/><inertia ixx="1e-8" iyy="1e-8" izz="1e-8" ixy="0" iyz="0" ixz="0"/></inertial>
+    <visual><origin xyz="0 0 0"/><geometry><box size="0.005 0.010 0.026"/></geometry><material name="gripper_accent"/></visual>
+  </link>
+  <joint name="ee_finger_right_joint" type="fixed">
+    <parent link="ee_link"/><child link="ee_finger_right_vis"/>
+    <origin xyz="0.015 0 -0.013" rpy="0 0 0"/>
+  </joint>
+
+  <!-- ==================== 6 个旋转关节 ==================== -->
+  <joint name="Joint1" type="revolute">
+    <origin xyz="0.0 0.0 0.0955" rpy="0 0 0"/>
+    <parent link="base_link"/><child link="link1"/>
+    <axis xyz="0 0 1"/>
+    <limit lower="-2.9671" upper="2.9671" effort="150" velocity="3.15"/>
+    <dynamics damping="0.1" friction="0.05"/>
+  </joint>
+
+  <joint name="Joint2" type="revolute">
+    <origin xyz="0.0350 0.0 0.0310" rpy="0 0 0"/>
+    <parent link="link1"/><child link="link2"/>
+    <axis xyz="0 1 0"/>
+    <limit lower="-1.2741" upper="1.5708" effort="150" velocity="3.15"/>
+    <dynamics damping="0.1" friction="0.05"/>
+  </joint>
+
+  <joint name="Joint3" type="revolute">
+    <origin xyz="0.0 0.0 0.1460" rpy="0 0 0"/>
+    <parent link="link2"/><child link="link3"/>
+    <axis xyz="0 1 0"/>
+    <limit lower="-0.9599" upper="1.5708" effort="150" velocity="3.15"/>
+    <dynamics damping="0.1" friction="0.05"/>
+  </joint>
+
+  <joint name="Joint4" type="revolute">
+    <origin xyz="0.0 0.0 0.0520" rpy="0 0 0"/>
+    <parent link="link3"/><child link="link4"/>
+    <axis xyz="1 0 0"/>
+    <limit lower="-3.1416" upper="3.1416" effort="150" velocity="3.15"/>
+    <dynamics damping="0.08" friction="0.02"/>
+  </joint>
+
+  <joint name="Joint5" type="revolute">
+    <origin xyz="0.1170 0.0 0.0" rpy="0 0 0"/>
+    <parent link="link4"/><child link="link5"/>
+    <axis xyz="0 1 0"/>
+    <limit lower="-2.0944" upper="2.0944" effort="150" velocity="3.15"/>
+    <dynamics damping="0.08" friction="0.02"/>
+  </joint>
+
+  <joint name="Joint6" type="revolute">
+    <origin xyz="0.0625 0.0 0.0" rpy="0 0 0"/>
+    <parent link="link5"/><child link="link6"/>
+    <axis xyz="1 0 0"/>
+    <limit lower="-12.5664" upper="12.5664" effort="150" velocity="3.15"/>
+    <dynamics damping="0.05" friction="0.01"/>
+  </joint>
+
+  <joint name="ee_fixed_joint" type="fixed">
+    <origin xyz="0.056 0.0 0.0" rpy="0.0 1.5707963268 0.0"/>
+    <parent link="link6"/><child link="ee_link"/>
+  </joint>
+
+  <!-- ==================== 独立单色 CAD 视觉子连杆 (电机/减速器/同步带/绿PCB) ==================== -->
+  <link name="base_metal_vis">
+    <inertial><origin xyz="0 0 0"/><mass value="0.0001"/><inertia ixx="1e-8" iyy="1e-8" izz="1e-8" ixy="0" iyz="0" ixz="0"/></inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry><mesh filename="meshes/base_metal.stl"/></geometry>
+      <material name="silver_metal"/>
+    </visual>
+  </link>
+  <joint name="base_metal_joint" type="fixed">
+    <parent link="base_link"/><child link="base_metal_vis"/>
+    <origin xyz="0 0 0" rpy="0 0 0"/>
+  </joint>
+  <link name="base_motor_vis">
+    <inertial><origin xyz="0 0 0"/><mass value="0.0001"/><inertia ixx="1e-8" iyy="1e-8" izz="1e-8" ixy="0" iyz="0" ixz="0"/></inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry><mesh filename="meshes/base_motor.stl"/></geometry>
+      <material name="motor_black"/>
+    </visual>
+  </link>
+  <joint name="base_motor_joint" type="fixed">
+    <parent link="base_link"/><child link="base_motor_vis"/>
+    <origin xyz="0 0 0" rpy="0 0 0"/>
+  </joint>
+  <link name="base_pcb_vis">
+    <inertial><origin xyz="0 0 0"/><mass value="0.0001"/><inertia ixx="1e-8" iyy="1e-8" izz="1e-8" ixy="0" iyz="0" ixz="0"/></inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry><mesh filename="meshes/base_pcb.stl"/></geometry>
+      <material name="pcb_green"/>
+    </visual>
+  </link>
+  <joint name="base_pcb_joint" type="fixed">
+    <parent link="base_link"/><child link="base_pcb_vis"/>
+    <origin xyz="0 0 0" rpy="0 0 0"/>
+  </joint>
+  <link name="link2_belt_vis">
+    <inertial><origin xyz="0 0 0"/><mass value="0.0001"/><inertia ixx="1e-8" iyy="1e-8" izz="1e-8" ixy="0" iyz="0" ixz="0"/></inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry><mesh filename="meshes/link2_belt.stl"/></geometry>
+      <material name="belt_black"/>
+    </visual>
+  </link>
+  <joint name="link2_belt_joint" type="fixed">
+    <parent link="link2"/><child link="link2_belt_vis"/>
+    <origin xyz="0 0 0" rpy="0 0 0"/>
+  </joint>
+  <link name="link2_metal_vis">
+    <inertial><origin xyz="0 0 0"/><mass value="0.0001"/><inertia ixx="1e-8" iyy="1e-8" izz="1e-8" ixy="0" iyz="0" ixz="0"/></inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry><mesh filename="meshes/link2_metal.stl"/></geometry>
+      <material name="silver_metal"/>
+    </visual>
+  </link>
+  <joint name="link2_metal_joint" type="fixed">
+    <parent link="link2"/><child link="link2_metal_vis"/>
+    <origin xyz="0 0 0" rpy="0 0 0"/>
+  </joint>
+  <link name="link2_motor_vis">
+    <inertial><origin xyz="0 0 0"/><mass value="0.0001"/><inertia ixx="1e-8" iyy="1e-8" izz="1e-8" ixy="0" iyz="0" ixz="0"/></inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry><mesh filename="meshes/link2_motor.stl"/></geometry>
+      <material name="motor_black"/>
+    </visual>
+  </link>
+  <joint name="link2_motor_joint" type="fixed">
+    <parent link="link2"/><child link="link2_motor_vis"/>
+    <origin xyz="0 0 0" rpy="0 0 0"/>
+  </joint>
+  <link name="link2_pcb_vis">
+    <inertial><origin xyz="0 0 0"/><mass value="0.0001"/><inertia ixx="1e-8" iyy="1e-8" izz="1e-8" ixy="0" iyz="0" ixz="0"/></inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry><mesh filename="meshes/link2_pcb.stl"/></geometry>
+      <material name="pcb_green"/>
+    </visual>
+  </link>
+  <joint name="link2_pcb_joint" type="fixed">
+    <parent link="link2"/><child link="link2_pcb_vis"/>
+    <origin xyz="0 0 0" rpy="0 0 0"/>
+  </joint>
+  <link name="link3_cap_vis">
+    <inertial><origin xyz="0 0 0"/><mass value="0.0001"/><inertia ixx="1e-8" iyy="1e-8" izz="1e-8" ixy="0" iyz="0" ixz="0"/></inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry><mesh filename="meshes/link3_cap.stl"/></geometry>
+      <material name="j4_red_cap"/>
+    </visual>
+  </link>
+  <joint name="link3_cap_joint" type="fixed">
+    <parent link="link3"/><child link="link3_cap_vis"/>
+    <origin xyz="0 0 0" rpy="0 0 0"/>
+  </joint>
+  <link name="link3_metal_vis">
+    <inertial><origin xyz="0 0 0"/><mass value="0.0001"/><inertia ixx="1e-8" iyy="1e-8" izz="1e-8" ixy="0" iyz="0" ixz="0"/></inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry><mesh filename="meshes/link3_metal.stl"/></geometry>
+      <material name="silver_metal"/>
+    </visual>
+  </link>
+  <joint name="link3_metal_joint" type="fixed">
+    <parent link="link3"/><child link="link3_metal_vis"/>
+    <origin xyz="0 0 0" rpy="0 0 0"/>
+  </joint>
+  <link name="link3_motor_vis">
+    <inertial><origin xyz="0 0 0"/><mass value="0.0001"/><inertia ixx="1e-8" iyy="1e-8" izz="1e-8" ixy="0" iyz="0" ixz="0"/></inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry><mesh filename="meshes/link3_motor.stl"/></geometry>
+      <material name="motor_black"/>
+    </visual>
+  </link>
+  <joint name="link3_motor_joint" type="fixed">
+    <parent link="link3"/><child link="link3_motor_vis"/>
+    <origin xyz="0 0 0" rpy="0 0 0"/>
+  </joint>
+  <link name="link3_pcb_vis">
+    <inertial><origin xyz="0 0 0"/><mass value="0.0001"/><inertia ixx="1e-8" iyy="1e-8" izz="1e-8" ixy="0" iyz="0" ixz="0"/></inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry><mesh filename="meshes/link3_pcb.stl"/></geometry>
+      <material name="pcb_green"/>
+    </visual>
+  </link>
+  <joint name="link3_pcb_joint" type="fixed">
+    <parent link="link3"/><child link="link3_pcb_vis"/>
+    <origin xyz="0 0 0" rpy="0 0 0"/>
+  </joint>
+  <link name="link4_belt_vis">
+    <inertial><origin xyz="0 0 0"/><mass value="0.0001"/><inertia ixx="1e-8" iyy="1e-8" izz="1e-8" ixy="0" iyz="0" ixz="0"/></inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry><mesh filename="meshes/link4_belt.stl"/></geometry>
+      <material name="belt_black"/>
+    </visual>
+  </link>
+  <joint name="link4_belt_joint" type="fixed">
+    <parent link="link4"/><child link="link4_belt_vis"/>
+    <origin xyz="0 0 0" rpy="0 0 0"/>
+  </joint>
+  <link name="link4_metal_vis">
+    <inertial><origin xyz="0 0 0"/><mass value="0.0001"/><inertia ixx="1e-8" iyy="1e-8" izz="1e-8" ixy="0" iyz="0" ixz="0"/></inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry><mesh filename="meshes/link4_metal.stl"/></geometry>
+      <material name="silver_metal"/>
+    </visual>
+  </link>
+  <joint name="link4_metal_joint" type="fixed">
+    <parent link="link4"/><child link="link4_metal_vis"/>
+    <origin xyz="0 0 0" rpy="0 0 0"/>
+  </joint>
+  <link name="link4_motor_vis">
+    <inertial><origin xyz="0 0 0"/><mass value="0.0001"/><inertia ixx="1e-8" iyy="1e-8" izz="1e-8" ixy="0" iyz="0" ixz="0"/></inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry><mesh filename="meshes/link4_motor.stl"/></geometry>
+      <material name="motor_black"/>
+    </visual>
+  </link>
+  <joint name="link4_motor_joint" type="fixed">
+    <parent link="link4"/><child link="link4_motor_vis"/>
+    <origin xyz="0 0 0" rpy="0 0 0"/>
+  </joint>
+  <link name="link4_pcb_vis">
+    <inertial><origin xyz="0 0 0"/><mass value="0.0001"/><inertia ixx="1e-8" iyy="1e-8" izz="1e-8" ixy="0" iyz="0" ixz="0"/></inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry><mesh filename="meshes/link4_pcb.stl"/></geometry>
+      <material name="pcb_green"/>
+    </visual>
+  </link>
+  <joint name="link4_pcb_joint" type="fixed">
+    <parent link="link4"/><child link="link4_pcb_vis"/>
+    <origin xyz="0 0 0" rpy="0 0 0"/>
+  </joint>
+  <link name="link5_motor_vis">
+    <inertial><origin xyz="0 0 0"/><mass value="0.0001"/><inertia ixx="1e-8" iyy="1e-8" izz="1e-8" ixy="0" iyz="0" ixz="0"/></inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry><mesh filename="meshes/link5_motor.stl"/></geometry>
+      <material name="motor_black"/>
+    </visual>
+  </link>
+  <joint name="link5_motor_joint" type="fixed">
+    <parent link="link5"/><child link="link5_motor_vis"/>
+    <origin xyz="0 0 0" rpy="0 0 0"/>
+  </joint>
+  <link name="link5_pcb_vis">
+    <inertial><origin xyz="0 0 0"/><mass value="0.0001"/><inertia ixx="1e-8" iyy="1e-8" izz="1e-8" ixy="0" iyz="0" ixz="0"/></inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry><mesh filename="meshes/link5_pcb.stl"/></geometry>
+      <material name="pcb_green"/>
+    </visual>
+  </link>
+  <joint name="link5_pcb_joint" type="fixed">
+    <parent link="link5"/><child link="link5_pcb_vis"/>
+    <origin xyz="0 0 0" rpy="0 0 0"/>
+  </joint>
+
+</robot>

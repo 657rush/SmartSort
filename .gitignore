@@ -1,0 +1,33 @@
+# STM32 编译产物
+firmware/**/build/
+firmware/**/cmake-build-*/
+*.elf
+*.hex
+*.bin
+*.map
+*.o
+*.d
+*.su
+
+# Python 与缓存
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# 仿真生成的大体积 STL 与截图
+sim/model_a_dummy/meshes/*.stl
+sim/preview_*.png
+
+# 模型权重、日志、IDE 与敏感凭证
+*.pt
+*.onnx
+*.om
+*.gguf
+*.log
+*.tmp
+.idea/
+.vscode/
+*.pem
+*.key
+.env
