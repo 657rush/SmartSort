@@ -247,6 +247,54 @@ void OnUart1AsciiCmd(const char* _cmd, size_t _len, StreamSink &_responseChannel
     printf("[UART1-CMD] Received: '%s' (len=%lu)\r\n", _cmd, (unsigned long)_len);
 
     /*---------------------------- ↓ Add Your CMDs Here ↓ -----------------------------*/
+    // 在失能拦截前单独放行 #APPLY_HOME / #REBOOT，确保断力按住折叠态即可写零点与重启
+    if (_cmd[0] == '#')
+    {
+        std::string s_pre(_cmd);
+        if (s_pre.find("APPLY_HOME") != std::string::npos)
+        {
+            uint32_t node = 99;
+            if (sscanf(_cmd, "#APPLY_HOME %lu", &node) != 1 || node > 6)
+            {
+                Respond(_responseChannel, "error usage: #APPLY_HOME <0=all|1..6>\r\n");
+                return;
+            }
+            if (node == 0)
+            {
+                dummy.DiscoverMotors();
+                int applied = 0;
+                for (int i = 1; i <= 6; i++)
+                {
+                    if (dummy.IsMotorOnline(i))
+                    {
+                        dummy.motorJ[i]->ApplyPositionAsHome();
+                        osDelay(10);
+                        applied++;
+                    }
+                }
+                osDelay(200); // 等待驱动板主循环将 encoderHomeOffset 写入 Flash
+                if (applied == 0)
+                    Respond(_responseChannel, "warn APPLY_HOME ALL: 0/6 motors online!\r\n");
+                else
+                    Respond(_responseChannel, "ok APPLY_HOME ALL (%d/6 online) saved, send #REBOOT or power-cycle\r\n", applied);
+            }
+            else
+            {
+                dummy.motorJ[node]->ApplyPositionAsHome();
+                osDelay(200);
+                Respond(_responseChannel, "ok APPLY_HOME M[%lu] saved, send #REBOOT or power-cycle\r\n", node);
+            }
+            return;
+        }
+        else if (s_pre.find("REBOOT") != std::string::npos)
+        {
+            Respond(_responseChannel, "ok REBOOTING motors + controller...\r\n");
+            osDelay(50); // 确保串口把回包发完再复位
+            dummy.Reboot();
+            return;
+        }
+    }
+
     if (_cmd[0] == '!' || !dummy.IsEnabled())
     {
         std::string s(_cmd);
