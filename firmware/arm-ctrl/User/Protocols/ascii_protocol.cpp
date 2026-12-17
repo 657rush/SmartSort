@@ -1,6 +1,7 @@
 #include "ascii_processor.hpp"
 #include "dummy_robot.h"
 #include "freertos_inc.h"
+#include "interface_can.hpp"
 
 extern DummyRobot dummy;
 
@@ -291,6 +292,24 @@ void OnUart1AsciiCmd(const char* _cmd, size_t _len, StreamSink &_responseChannel
             Respond(_responseChannel, "ok REBOOTING motors + controller...\r\n");
             osDelay(50); // 确保串口把回包发完再复位
             dummy.Reboot();
+            return;
+        }
+        else if (s_pre.find("CAN_STAT") != std::string::npos)
+        {
+            extern CAN_context can1Ctx;
+            uint32_t esr = CAN1->ESR;
+            uint32_t tec = (esr >> 16) & 0xFF;
+            uint32_t rec = (esr >> 24) & 0xFF;
+            Respond(_responseChannel,
+                    "ok CAN1 tx=%lu rx=%lu err=%d bof=%lu tx_to=%lu rx_ovr=%lu TEC=%lu REC=%lu\r\n",
+                    (unsigned long)can1Ctx.tx_msg_cnt,
+                    (unsigned long)can1Ctx.received_msg_cnt,
+                    can1Ctx.ErrorCallbackCnt,
+                    (unsigned long)can1Ctx.bus_off_cnt,
+                    (unsigned long)can1Ctx.tx_timeout_cnt,
+                    (unsigned long)can1Ctx.rx_overrun_cnt,
+                    (unsigned long)tec,
+                    (unsigned long)rec);
             return;
         }
     }

@@ -35,6 +35,7 @@ struct CAN_context
     uint8_t node_id_rng_state = 0;          /**< 节点ID随机数生成状态 */
 
     osSemaphoreId_t sem_send_heartbeat;     /**< 心跳发送信号量 */
+    osMutexId_t tx_mutex = nullptr;         /**< CAN发送互斥锁 */
 
     // 各类回调计数（用于调试和统计）
     uint32_t TxMailboxCompleteCallbackCnt = 0;   /**< 发送邮箱完成回调计数 */
@@ -51,6 +52,9 @@ struct CAN_context
     uint32_t received_ack = 0;              /**< 接收ACK计数 */
     uint32_t unexpected_errors = 0;         /**< 意外错误计数 */
     uint32_t unhandled_messages = 0;        /**< 未处理消息计数 */
+    uint32_t bus_off_cnt = 0;               /**< Bus-Off错误计数 */
+    uint32_t tx_timeout_cnt = 0;            /**< 发送超时计数 */
+    uint32_t rx_overrun_cnt = 0;            /**< RX FIFO溢出计数 */
 };
 
 /**

@@ -49,12 +49,6 @@ CAN_context can2Ctx;
 /** @brief 当前活跃的CAN上下文指针 */
 static CAN_context* ctxs = nullptr;
 
-/** @brief 接收帧头（用于中断回调中暂存） */
-static CAN_RxHeaderTypeDef headerRx;
-
-/** @brief 接收数据缓冲区（用于中断回调中暂存） */
-static uint8_t data[8];
-
 
 /**
  * @brief 根据CAN HAL句柄获取对应的CAN通信上下文
@@ -99,6 +93,8 @@ bool StartCanServer(CAN_TypeDef* hcan)
 //    ctxs->serial_number = serialNumber;
     osSemaphoreDef(sem_send_heartbeat);
     ctxs->sem_send_heartbeat = osSemaphoreNew(1, 0, osSemaphore(sem_send_heartbeat));
+    if (!ctxs->tx_mutex)
+        ctxs->tx_mutex = osMutexNew(nullptr);
 
     //// 配置CAN过滤器
     // 过滤器组0：接收所有消息（ID和掩码均为0，即不过滤）
@@ -123,15 +119,14 @@ bool StartCanServer(CAN_TypeDef* hcan)
     if (status != HAL_OK)
         return false;
 
-    // 激活CAN中断通知
+    // 激活CAN中断通知（移除 CAN_IT_LAST_ERROR_CODE 防止总线毛刺触发 SCE 中断风暴）
     status = HAL_CAN_ActivateNotification(ctxs->handle,
                                           CAN_IT_TX_MAILBOX_EMPTY |
-                                          CAN_IT_RX_FIFO0_MSG_PENDING | CAN_IT_RX_FIFO1_MSG_PENDING |
-                                          CAN_IT_RX_FIFO0_FULL | CAN_IT_RX_FIFO1_FULL |
-                                          CAN_IT_RX_FIFO0_OVERRUN | CAN_IT_RX_FIFO1_OVERRUN |
-                                          CAN_IT_WAKEUP | CAN_IT_SLEEP_ACK |
+                                          CAN_IT_RX_FIFO0_MSG_PENDING |
+                                          CAN_IT_RX_FIFO0_FULL |
+                                          CAN_IT_RX_FIFO0_OVERRUN |
                                           CAN_IT_ERROR_WARNING | CAN_IT_ERROR_PASSIVE |
-                                          CAN_IT_BUSOFF | CAN_IT_LAST_ERROR_CODE |
+                                          CAN_IT_BUSOFF |
                                           CAN_IT_ERROR);
     if (status != HAL_OK)
         return false;
@@ -149,13 +144,11 @@ bool StartCanServer(CAN_TypeDef* hcan)
  */
 void tx_complete_callback(CAN_HandleTypeDef* hcan, uint8_t mailbox_idx)
 {
-//    printf("[CAN] Tx complete: hcan=CAN%d, mailbox=%u\r\n",
-//           (hcan->Instance == CAN1) ? 1 : 2, mailbox_idx);
-
-    if (hcan->Instance == CAN1)
-        osSemaphoreRelease(sem_can1_tx);
-    else if (hcan->Instance == CAN2)
-        osSemaphoreRelease(sem_can2_tx);
+    (void) mailbox_idx;
+    CAN_context* ctx = get_can_ctx(hcan);
+    if (!ctx)
+        return;
+    ctx->TxMailboxCompleteCallbackCnt++;
 }
 
 /**
@@ -168,18 +161,11 @@ void tx_complete_callback(CAN_HandleTypeDef* hcan, uint8_t mailbox_idx)
  */
 void tx_aborted_callback(CAN_HandleTypeDef* hcan, uint8_t mailbox_idx)
 {
-    if (!get_can_ctx(hcan))
+    (void) mailbox_idx;
+    CAN_context* ctx = get_can_ctx(hcan);
+    if (!ctx)
         return;
-    get_can_ctx(hcan)->TxMailboxAbortCallbackCnt++;
-}
-
-/**
- * @brief CAN发送错误处理
- * @param ctx CAN上下文
- * @param mailbox_idx 邮箱编号
- */
-void tx_error(CAN_context* ctx, uint8_t mailbox_idx)
-{
+    ctx->TxMailboxAbortCallbackCnt++;
 }
 
 // ====== HAL CAN发送邮箱完成回调函数 ======
@@ -218,16 +204,20 @@ void HAL_CAN_RxFifo0MsgPendingCallback(CAN_HandleTypeDef* hcan)
 {
     CAN_context* ctx = get_can_ctx(hcan);
     if (!ctx) return;
-    ctx->received_msg_cnt++;
+    ctx->RxFifo0MsgPendingCallbackCnt++;
 
-    HAL_StatusTypeDef status = HAL_CAN_GetRxMessage(hcan, CAN_RX_FIFO0, &headerRx, data);
-    if (status != HAL_OK)
+    CAN_RxHeaderTypeDef rxHdr;
+    uint8_t rxBuf[8];
+    while (HAL_CAN_GetRxFifoFillLevel(hcan, CAN_RX_FIFO0) > 0)
     {
-        ctx->unexpected_errors++;
-        return;
+        if (HAL_CAN_GetRxMessage(hcan, CAN_RX_FIFO0, &rxHdr, rxBuf) != HAL_OK)
+        {
+            ctx->unexpected_errors++;
+            break;
+        }
+        ctx->received_msg_cnt++;
+        OnCanMessage(ctx, &rxHdr, rxBuf);
     }
-
-    OnCanMessage(ctx, &headerRx, data);
 }
 
 void HAL_CAN_RxFifo0FullCallback(CAN_HandleTypeDef* hcan)
@@ -259,59 +249,24 @@ void HAL_CAN_ErrorCallback(CAN_HandleTypeDef* hcan)
 {
     CAN_context* ctx = get_can_ctx(hcan);
     if (!ctx) return;
-    volatile uint32_t original_error = hcan->ErrorCode;
-    (void) original_error;
+    ctx->ErrorCallbackCnt++;
 
-    // 处理邮箱0的发送错误
-    if (hcan->ErrorCode & HAL_CAN_ERROR_TX_ALST0)
-    {
-        // 仲裁丢失：重新请求发送
-        SET_BIT(hcan->Instance->sTxMailBox[0].TIR, CAN_TI0R_TXRQ);
-        hcan->ErrorCode &= ~HAL_CAN_ERROR_TX_ALST0;
-    } else if (hcan->ErrorCode & HAL_CAN_ERROR_TX_TERR0)
-    {
-        // 发送错误（如无ACK）
-        tx_error(ctx, 0);
-        hcan->ErrorCode &= ~HAL_CAN_ERROR_EWG;
-        hcan->ErrorCode &= ~HAL_CAN_ERROR_ACK;
-        hcan->ErrorCode &= ~HAL_CAN_ERROR_TX_TERR0;
-    }
-
-    // 处理邮箱1的发送错误
-    if (hcan->ErrorCode & HAL_CAN_ERROR_TX_ALST1)
-    {
-        SET_BIT(hcan->Instance->sTxMailBox[1].TIR, CAN_TI1R_TXRQ);
-        hcan->ErrorCode &= ~HAL_CAN_ERROR_TX_ALST1;
-    } else if (hcan->ErrorCode & HAL_CAN_ERROR_TX_TERR1)
-    {
-        tx_error(ctx, 1);
-        hcan->ErrorCode &= ~HAL_CAN_ERROR_EWG;
-        hcan->ErrorCode &= ~HAL_CAN_ERROR_ACK;
-        hcan->ErrorCode &= ~HAL_CAN_ERROR_TX_TERR1;
-    }
-
-    // 处理邮箱2的发送错误
-    if (hcan->ErrorCode & HAL_CAN_ERROR_TX_ALST2)
-    {
-        SET_BIT(hcan->Instance->sTxMailBox[2].TIR, CAN_TI2R_TXRQ);
-        hcan->ErrorCode &= ~HAL_CAN_ERROR_TX_ALST2;
-    } else if (hcan->ErrorCode & HAL_CAN_ERROR_TX_TERR2)
-    {
-        tx_error(ctx, 2);
-        hcan->ErrorCode &= ~HAL_CAN_ERROR_EWG;
-        hcan->ErrorCode &= ~HAL_CAN_ERROR_ACK;
-        hcan->ErrorCode &= ~HAL_CAN_ERROR_TX_TERR2;
-    }
-
-    if (hcan->ErrorCode)
+    uint32_t err = hcan->ErrorCode;
+    if (err & HAL_CAN_ERROR_BOF)
+        ctx->bus_off_cnt++;
+    if (err & (HAL_CAN_ERROR_RX_FOV0 | HAL_CAN_ERROR_RX_FOV1))
+        ctx->rx_overrun_cnt++;
+    if (err & ~(HAL_CAN_ERROR_BOF | HAL_CAN_ERROR_RX_FOV0 | HAL_CAN_ERROR_RX_FOV1))
         ctx->unexpected_errors++;
+
+    hcan->ErrorCode = HAL_CAN_ERROR_NONE;
 }
 
 /**
  * @brief 通过CAN总线发送消息
  *
- * 带超时+重试的发送封装：最多重试 3 次，每次等待信号量 50ms。
- * 解决了原版 osWaitForever 在无 ACK 时永久死锁的问题。
+ * 使用互斥锁 + 硬件空闲邮箱轮询 + 超时 AbortTxRequest 重试，
+ * 彻底消除 TX 信号量永久泄漏导致的死锁。
  *
  * @param canCtx CAN上下文
  * @param txData 发送数据缓冲区
@@ -319,32 +274,52 @@ void HAL_CAN_ErrorCallback(CAN_HandleTypeDef* hcan)
  */
 void CanSendMessage(CAN_context* canCtx, uint8_t* txData, CAN_TxHeaderTypeDef* txHeader)
 {
-    osSemaphoreId_t sem = nullptr;
-    if (canCtx->handle->Instance == CAN1)
-        sem = sem_can1_tx;
-    else if (canCtx->handle->Instance == CAN2)
-        sem = sem_can2_tx;
-    else
+    if (!canCtx || !canCtx->handle || !txData || !txHeader)
         return;
 
-    for (int retry = 0; retry < CAN_TX_MAX_RETRY; retry++) {
-        osStatus sem_status = osSemaphoreAcquire(sem, CAN_TX_TIMEOUT_MS);
-        if (sem_status != osOK) {
-            printf("[CAN] TX semaphore timeout (StdId=0x%03X, retry=%d/%d)\r\n",
-                   txHeader->StdId, retry + 1, CAN_TX_MAX_RETRY);
-            continue;
+    if (canCtx->tx_mutex != nullptr)
+    {
+        if (osMutexAcquire(canCtx->tx_mutex, 100) != osOK)
+        {
+            canCtx->tx_timeout_cnt++;
+            return;
         }
-        if (HAL_CAN_AddTxMessage(canCtx->handle, txHeader, txData,
-                                 &canCtx->last_heartbeat_mailbox) != HAL_OK) {
-            printf("[CAN] AddTxMessage failed (StdId=0x%03X, retry=%d/%d)\r\n",
-                   txHeader->StdId, retry + 1, CAN_TX_MAX_RETRY);
-            osSemaphoreRelease(sem);   // 失败必须释放信号量，否则永久死锁
-            osDelay(1);
-            continue;
-        }
-        return;   // 成功塞入邮箱
     }
-    printf("[CAN] TX FAILED after %d retries (StdId=0x%03X)\r\n",
-           CAN_TX_MAX_RETRY, txHeader->StdId);
+
+    for (int retry = 0; retry < CAN_TX_MAX_RETRY; retry++)
+    {
+        uint32_t start = HAL_GetTick();
+        while (HAL_CAN_GetTxMailboxesFreeLevel(canCtx->handle) == 0)
+        {
+            if ((HAL_GetTick() - start) >= CAN_TX_TIMEOUT_MS)
+                break;
+            osDelay(1);
+        }
+
+        if (HAL_CAN_GetTxMailboxesFreeLevel(canCtx->handle) == 0)
+        {
+            HAL_CAN_AbortTxRequest(canCtx->handle,
+                                   CAN_TX_MAILBOX0 | CAN_TX_MAILBOX1 | CAN_TX_MAILBOX2);
+            canCtx->tx_timeout_cnt++;
+            osDelay(2);
+            continue;
+        }
+
+        uint32_t mailbox = 0;
+        if (HAL_CAN_AddTxMessage(canCtx->handle, txHeader, txData, &mailbox) == HAL_OK)
+        {
+            canCtx->last_heartbeat_mailbox = mailbox;
+            canCtx->tx_msg_cnt++;
+            if (canCtx->tx_mutex != nullptr)
+                osMutexRelease(canCtx->tx_mutex);
+            return;
+        }
+
+        osDelay(2);
+    }
+
+    canCtx->unexpected_errors++;
+    if (canCtx->tx_mutex != nullptr)
+        osMutexRelease(canCtx->tx_mutex);
 }
 

@@ -108,31 +108,37 @@ void DummyRobot::Init()
            online, online >= 4 ? "READY" : "DEGRADED");
 }
 
-/** 扫描所有关节电机：发角度查询，等待回包，标记在线/离线 */
+/** 扫描所有关节电机：最多 3 轮自动补扫，提前全在线即退出 */
 void DummyRobot::DiscoverMotors()
 {
-    // 先清空旧状态
+    // 第 1 轮前先清空旧状态
     for (int i = 1; i <= 6; i++) {
         motorJ[i]->lastRxTick = 0;
         motorJ[i]->isOnline   = false;
     }
 
-    // 错峰发角度查询（避免同时塞满 3 个邮箱）
-    for (int i = 1; i <= 6; i++) {
-        motorJ[i]->UpdateAngle();
-        osDelay(MOTOR_DISCOVERY_PER_QUERY_MS);
+    for (int round = 0; round < 3; round++) {
+        bool queried = false;
+        // 错峰发角度查询（避免同时塞满 3 个邮箱）
+        for (int i = 1; i <= 6; i++) {
+            if (round == 0 || !IsMotorOnline(i)) {
+                motorJ[i]->UpdateAngle();
+                osDelay(MOTOR_DISCOVERY_PER_QUERY_MS);
+                queried = true;
+            }
+        }
+        if (!queried)
+            break;
+
+        // 等回包到齐
+        osDelay(MOTOR_DISCOVERY_WAIT_MS);
+
+        if (OnlineCount() == 6)
+            break;
     }
-    // 等回包全部到齐
-    osDelay(MOTOR_DISCOVERY_WAIT_MS);
 
     for (int i = 1; i <= 6; i++) {
-        bool wasOnline = motorJ[i]->isOnline;
-        motorJ[i]->isOnline = (HAL_GetTick() - motorJ[i]->lastRxTick) < MOTOR_ONLINE_TIMEOUT_MS;
-        if (wasOnline != motorJ[i]->isOnline) {
-            // first-time 判断可能因为 lastRxTick=0 导致误判为离线，重新基于时间戳确认
-            motorJ[i]->isOnline = (motorJ[i]->lastRxTick != 0) &&
-                                  ((HAL_GetTick() - motorJ[i]->lastRxTick) < MOTOR_ONLINE_TIMEOUT_MS);
-        }
+        motorJ[i]->isOnline = IsMotorOnline(i);
         printf("[DISCOVERY] Motor %d: %s (lastRx=%lu ms ago)\r\n",
                i, motorJ[i]->isOnline ? "ONLINE" : "OFFLINE",
                motorJ[i]->lastRxTick ? (HAL_GetTick() - motorJ[i]->lastRxTick) : 0UL);

@@ -145,9 +145,9 @@ void Main(void)
         printf("[Main] StartCanServer(CAN1) FAILED!\r\n");
     }
 
-    // 等电机完全 boot（电机通常需要 300~500ms 启动）
-    printf("[Main] Waiting 500ms for motor boot...\r\n");
-    osDelay(500);
+    // 等电机完全 boot（电机通常需要 300~500ms 启动，预留充足余量）
+    printf("[Main] Waiting 800ms for motor boot...\r\n");
+    osDelay(800);
 
     // Init Robot (内部会 DiscoverMotors + 设置默认模式/速度)
     dummy.Init();
