@@ -261,7 +261,10 @@ bool DummyRobot::MoveL(float _x, float _y, float _z, float _a, float _b, float _
 {
     DOF6Kinematic::Pose6D_t pose6D(_x, _y, _z, _a, _b, _c);
     DOF6Kinematic::IKSolves_t ikSolves{};
-    DOF6Kinematic::Joint6D_t lastJoint6D = currentJoints;
+    DOF6Kinematic::Joint6D_t lastJoint6D{};
+    // SolveIK 内部以弧度计算奇异态默认值，最后统一转回度，此处必须传入弧度
+    for (int j = 0; j < 6; j++)
+        lastJoint6D.a[j] = currentJoints.a[j] * 0.017453292519943295f;
 
     dof6Solver->SolveIK(pose6D, lastJoint6D, ikSolves);
 
@@ -274,11 +277,28 @@ bool DummyRobot::MoveL(float _x, float _y, float _z, float _a, float _b, float _
 
         for (int j = 1; j <= 6; j++)
         {
-            if (ikSolves.config[i].a[j - 1] > motorJ[j]->angleLimitMax ||
-                ikSolves.config[i].a[j - 1] < motorJ[j]->angleLimitMin)
+            float ang = ikSolves.config[i].a[j - 1];
+            if (!isfinite(ang) ||
+                ang > motorJ[j]->angleLimitMax ||
+                ang < motorJ[j]->angleLimitMin)
             {
                 valid[i] = false;
-                continue;
+                break;
+            }
+        }
+
+        // 用正运动学复核位置误差（<= 2.0 mm），拦截超臂展时 acos 钳位生成的假解
+        if (valid[i])
+        {
+            DOF6Kinematic::Pose6D_t fkPose{};
+            dof6Solver->SolveFK(ikSolves.config[i], fkPose);
+            float dx = fkPose.X * 1000.0f - _x;
+            float dy = fkPose.Y * 1000.0f - _y;
+            float dz = fkPose.Z * 1000.0f - _z;
+            if (!isfinite(dx) || !isfinite(dy) || !isfinite(dz) ||
+                (dx * dx + dy * dy + dz * dz) > 4.0f)
+            {
+                valid[i] = false;
             }
         }
 
