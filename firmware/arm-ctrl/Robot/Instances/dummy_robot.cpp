@@ -656,15 +656,18 @@ uint32_t DummyRobot::CommandHandler::GetSpace()
 
 static void RefreshOnlineAngles(DummyRobot* ctx)
 {
+    extern volatile bool g_can_rx_verbose;
+    bool prevVerbose = g_can_rx_verbose;
+    g_can_rx_verbose = false;
+
     for (int j = 1; j <= 6; j++)
     {
-        if (ctx->IsMotorOnline(j))
-        {
-            ctx->motorJ[j]->UpdateAngle();
-            osDelay(2);
-        }
+        ctx->motorJ[j]->UpdateAngle();
+        osDelay(5);
     }
-    osDelay(20);
+    osDelay(40);
+
+    g_can_rx_verbose = prevVerbose;
 }
 
 static void ReplyCommandResult(const char* msg)
@@ -753,6 +756,12 @@ uint32_t DummyRobot::CommandHandler::ParseCommand(const std::string &_cmd)
 
     RefreshOnlineAngles(context);
 
+    if (context->OnlineCount() == 0)
+    {
+        ReplyCommandResult("error no motors online");
+        return osMessageQueueGetSpace(commandFifo);
+    }
+
     bool ok = false;
     float vals[6] = {0};
     float speed = 0;
@@ -782,6 +791,11 @@ uint32_t DummyRobot::CommandHandler::ParseCommand(const std::string &_cmd)
         return osMessageQueueGetSpace(commandFifo);
     }
 
+    printf("[Move] online=%d/6 target=%.1f,%.1f,%.1f,%.1f,%.1f,%.1f\r\n",
+           context->OnlineCount(),
+           context->targetJoints.a[0], context->targetJoints.a[1],
+           context->targetJoints.a[2], context->targetJoints.a[3],
+           context->targetJoints.a[4], context->targetJoints.a[5]);
     context->MoveJoints(context->targetJoints);
 
     if (context->commandMode == COMMAND_TARGET_POINT_SEQUENTIAL ||
