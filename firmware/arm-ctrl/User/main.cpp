@@ -170,5 +170,13 @@ void Main(void)
     };
     oledTaskHandle = osThreadNew(ThreadOledUpdate, nullptr, &oledTask_attributes);
 
+    const osThreadAttr_t cmdTask_attributes = {
+            .name = "CmdDispatch",
+            .stack_size = 3072,
+            .priority = (osPriority_t) osPriorityNormal,
+    };
+    commandDispatcherHandle = osThreadNew(ThreadCommandDispatcher, nullptr, &cmdTask_attributes);
+    printf("[Main] CommandDispatcher created: %s\r\n", commandDispatcherHandle ? "OK" : "FAILED");
+
     printf("[Main] All tasks created. Main() exit.\r\n");
 }

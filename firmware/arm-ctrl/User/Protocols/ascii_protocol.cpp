@@ -308,16 +308,27 @@ void OnUart1AsciiCmd(const char* _cmd, size_t _len, StreamSink &_responseChannel
             Respond(_responseChannel, "Started ok\r\n");
         } else if (s.find("HOME") != std::string::npos)
         {
-            dummy.Homing();
-            Respond(_responseChannel, "Started ok\r\n");
+            if (!dummy.IsEnabled())
+            {
+                Respond(_responseChannel, "error not enabled, send !START first\r\n");
+            } else
+            {
+                dummy.commandHandler.Push(">0,0,90,0,0,0,15");
+                Respond(_responseChannel, "ok HOMING -> L-Pose (0,0,90,0,0,0) speed=15\r\n");
+            }
         } else if (s.find("CALIBRATION") != std::string::npos)
         {
-            dummy.CalibrateHomeOffset();
-            Respond(_responseChannel, "calibration ok\r\n");
+            Respond(_responseChannel, "disabled in v1.1: fold arm to REST_POSE and use #APPLY_HOME 0 + #REBOOT\r\n");
         } else if (s.find("RESET") != std::string::npos)
         {
-            dummy.Resting();
-            Respond(_responseChannel, "Started ok\r\n");
+            if (!dummy.IsEnabled())
+            {
+                Respond(_responseChannel, "error not enabled, send !START first\r\n");
+            } else
+            {
+                dummy.commandHandler.Push(">0,-73,180,0,0,0,15");
+                Respond(_responseChannel, "ok RESETTING -> REST_POSE (0,-73,180,0,0,0) speed=15\r\n");
+            }
         } else if (s.find("DISABLE") != std::string::npos)
         {
             dummy.SetEnable(false);

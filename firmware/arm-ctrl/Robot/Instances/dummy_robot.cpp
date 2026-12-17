@@ -64,10 +64,10 @@ DummyRobot::DummyRobot(CAN_HandleTypeDef* _hcan) :
     motorJ[ALL] = new CtrlStepMotor(_hcan, 0, false, 1, -180, 180);
     motorJ[1] = new CtrlStepMotor(_hcan, 1, true, 30, -170, 170);
     motorJ[2] = new CtrlStepMotor(_hcan, 2, false, 30, -73, 90);
-    motorJ[3] = new CtrlStepMotor(_hcan, 3, true, 30, 35, 180);
-    motorJ[4] = new CtrlStepMotor(_hcan, 4, false, 24, -180, 180);
+    motorJ[3] = new CtrlStepMotor(_hcan, 3, false, 30, 35, 180);
+    motorJ[4] = new CtrlStepMotor(_hcan, 4, true, 24, -180, 180);
     motorJ[5] = new CtrlStepMotor(_hcan, 5, true, 30, -120, 120);
-    motorJ[6] = new CtrlStepMotor(_hcan, 6, true, 50, -720, 720);
+    motorJ[6] = new CtrlStepMotor(_hcan, 6, false, 50, -720, 720);
     hand = new DummyHand(_hcan, 7);
 
     dof6Solver = new DOF6Kinematic(0.109f, 0.035f, 0.146f, 0.115f, 0.052f, 0.072f);
@@ -173,8 +173,12 @@ void DummyRobot::MoveJoints(DOF6Kinematic::Joint6D_t _joints)
 {
     for (int j = 1; j <= 6; j++)
     {
-        motorJ[j]->SetAngleWithVelocityLimit(_joints.a[j - 1] - initPose.a[j - 1],
-                                             dynamicJointSpeeds.a[j - 1]);
+        if (IsMotorOnline(j))
+        {
+            motorJ[j]->SetAngleWithVelocityLimit(_joints.a[j - 1] - initPose.a[j - 1],
+                                                 dynamicJointSpeeds.a[j - 1]);
+            osDelay(2); // 错峰发送，防止连续6帧塞爆 bxCAN 3 个发送邮箱
+        }
     }
 }
 
@@ -215,9 +219,14 @@ bool DummyRobot::MoveJ(float _j1, float _j2, float _j3, float _j4, float _j5, fl
         if (time > 0.001f) {
             for (int j = 1; j <= 6; j++)
             {
-                dynamicJointSpeeds.a[j - 1] =
-                    abs(deltaJoints.a[j - 1] * (float) (motorJ[j]->reduction) / time * 0.1f); //0~10r/s
+                float spd = abs(deltaJoints.a[j - 1] * (float) (motorJ[j]->reduction) / time * 0.1f); //0~10r/s
+                if (spd < 0.5f) spd = 0.5f;   // 防止微小位移轴被下发 vel=0 导致永不报 FINISH
+                if (spd > 10.0f) spd = 10.0f;
+                dynamicJointSpeeds.a[j - 1] = spd;
             }
+        } else {
+            for (int j = 1; j <= 6; j++)
+                dynamicJointSpeeds.a[j - 1] = 1.0f;
         }
 
         jointsStateFlag = 0;
@@ -246,7 +255,7 @@ bool DummyRobot::MoveL(float _x, float _y, float _z, float _a, float _b, float _
 {
     DOF6Kinematic::Pose6D_t pose6D(_x, _y, _z, _a, _b, _c);
     DOF6Kinematic::IKSolves_t ikSolves{};
-    DOF6Kinematic::Joint6D_t lastJoint6D{};
+    DOF6Kinematic::Joint6D_t lastJoint6D = currentJoints;
 
     dof6Solver->SolveIK(pose6D, lastJoint6D, ikSolves);
 
@@ -619,12 +628,9 @@ uint32_t DummyRobot::CommandHandler::Push(const std::string &_cmd)
 }
 
 
-/** 紧急停止：立即停到当前位姿，失能，清空命令队列 */
+/** 紧急停止：立即广播失能断力，清空命令队列 */
 void DummyRobot::CommandHandler::EmergencyStop()
 {
-    context->MoveJ(context->currentJoints.a[0], context->currentJoints.a[1], context->currentJoints.a[2],
-                   context->currentJoints.a[3], context->currentJoints.a[4], context->currentJoints.a[5]);
-    context->MoveJoints(context->targetJoints);
     context->SetEnable(false);
     ClearFifo();
 }
@@ -648,6 +654,77 @@ uint32_t DummyRobot::CommandHandler::GetSpace()
 }
 
 
+static void RefreshOnlineAngles(DummyRobot* ctx)
+{
+    for (int j = 1; j <= 6; j++)
+    {
+        if (ctx->IsMotorOnline(j))
+        {
+            ctx->motorJ[j]->UpdateAngle();
+            osDelay(2);
+        }
+    }
+    osDelay(20);
+}
+
+static void ReplyCommandResult(const char* msg)
+{
+    if (usbStreamOutputPtr) Respond(*usbStreamOutputPtr, "%s", msg);
+    if (uart4StreamOutputPtr) Respond(*uart4StreamOutputPtr, "%s", msg);
+    if (uart1StreamOutputPtr) Respond(*uart1StreamOutputPtr, "%s\r\n", msg);
+}
+
+static bool WaitMotionFinish(DummyRobot* ctx, uint32_t timeoutMs = 30000)
+{
+    extern volatile bool g_can_rx_verbose;
+    bool prevVerbose = g_can_rx_verbose;
+    g_can_rx_verbose = false;
+
+    osDelay(100); // 等待驱动器进入 STATE_RUNNING，避开 0ms 旧 FINISH 误判
+    uint32_t start = HAL_GetTick();
+    bool stopped = false;
+
+    while ((HAL_GetTick() - start) < timeoutMs)
+    {
+        if (!ctx->IsEnabled())
+        {
+            stopped = true;
+            break;
+        }
+
+        for (int j = 1; j <= 6; j++)
+        {
+            if (ctx->IsMotorOnline(j))
+            {
+                ctx->motorJ[j]->UpdateAngle();
+                osDelay(2);
+            }
+        }
+        osDelay(40);
+
+        if (!ctx->IsEnabled())
+        {
+            stopped = true;
+            break;
+        }
+
+        bool allDone = true;
+        for (int j = 1; j <= 6; j++)
+        {
+            if (ctx->IsMotorOnline(j) && ctx->motorJ[j]->state != CtrlStepMotor::FINISH)
+            {
+                allDone = false;
+                break;
+            }
+        }
+        if (allDone) break;
+    }
+
+    g_can_rx_verbose = prevVerbose;
+    ctx->UpdateJointPose6D();
+    return !stopped;
+}
+
 /** 解析并执行单条命令
  *
  *  命令格式（根据命令模式）：
@@ -660,111 +737,62 @@ uint32_t DummyRobot::CommandHandler::GetSpace()
  */
 uint32_t DummyRobot::CommandHandler::ParseCommand(const std::string &_cmd)
 {
-    uint8_t argNum;
+    if (context->commandMode == COMMAND_MOTOR_TUNING)
+        return osMessageQueueGetSpace(commandFifo);
 
-    switch (context->commandMode)
+    bool isJointCmd = (_cmd[0] == '>' || _cmd[0] == '&');
+    bool isCartCmd = (_cmd[0] == '@');
+    if (!isJointCmd && !isCartCmd)
+        return osMessageQueueGetSpace(commandFifo);
+
+    if (!context->IsEnabled())
     {
-        // ------ 顺序/连续轨迹模式：等待运动完成后回复 ------
-        case COMMAND_TARGET_POINT_SEQUENTIAL:
-        case COMMAND_CONTINUES_TRAJECTORY:
-            if (_cmd[0] == '>' || _cmd[0] == '&')
-            {
-                float joints[6];
-                float speed;
+        ReplyCommandResult("error not enabled");
+        return osMessageQueueGetSpace(commandFifo);
+    }
 
-                if (_cmd[0] == '>')
-                    argNum = sscanf(_cmd.c_str(), ">%f,%f,%f,%f,%f,%f,%f", joints, joints + 1, joints + 2,
-                                    joints + 3, joints + 4, joints + 5, &speed);
-                if (_cmd[0] == '&')
-                    argNum = sscanf(_cmd.c_str(), "&%f,%f,%f,%f,%f,%f,%f", joints, joints + 1, joints + 2,
-                                    joints + 3, joints + 4, joints + 5, &speed);
-                if (argNum == 6)
-                {
-                    context->MoveJ(joints[0], joints[1], joints[2],
-                                   joints[3], joints[4], joints[5]);
-                } else if (argNum == 7)
-                {
-                    context->SetJointSpeed(speed);
-                    context->MoveJ(joints[0], joints[1], joints[2],
-                                   joints[3], joints[4], joints[5]);
-                }
-                // 立即触发运动发送（避免IsMoving()返回false时跳过）
-                context->MoveJoints(context->targetJoints);
+    RefreshOnlineAngles(context);
 
-                // 等待运动完成
-                while (context->IsMoving() && context->IsEnabled())
-                    osDelay(5);
-                Respond(*usbStreamOutputPtr, "ok");
-                Respond(*uart4StreamOutputPtr, "ok");
-            } else if (_cmd[0] == '@')
-            {
-                float pose[6];
-                float speed;
+    bool ok = false;
+    float vals[6] = {0};
+    float speed = 0;
+    int argNum = 0;
 
-                argNum = sscanf(_cmd.c_str(), "@%f,%f,%f,%f,%f,%f,%f", pose, pose + 1, pose + 2,
-                                pose + 3, pose + 4, pose + 5, &speed);
-                if (argNum == 6)
-                {
-                    context->MoveL(pose[0], pose[1], pose[2], pose[3], pose[4], pose[5]);
-                } else if (argNum == 7)
-                {
-                    context->SetJointSpeed(speed);
-                    context->MoveL(pose[0], pose[1], pose[2], pose[3], pose[4], pose[5]);
-                }
-                Respond(*usbStreamOutputPtr, "ok");
-                Respond(*uart4StreamOutputPtr, "ok");
-            }
+    if (isJointCmd)
+    {
+        const char* fmt = (_cmd[0] == '>') ? ">%f,%f,%f,%f,%f,%f,%f" : "&%f,%f,%f,%f,%f,%f,%f";
+        argNum = sscanf(_cmd.c_str(), fmt, vals, vals + 1, vals + 2, vals + 3, vals + 4, vals + 5, &speed);
+        if (argNum == 7)
+            context->SetJointSpeed(speed);
+        if (argNum == 6 || argNum == 7)
+            ok = context->MoveJ(vals[0], vals[1], vals[2], vals[3], vals[4], vals[5]);
+    }
+    else
+    {
+        argNum = sscanf(_cmd.c_str(), "@%f,%f,%f,%f,%f,%f,%f", vals, vals + 1, vals + 2, vals + 3, vals + 4, vals + 5, &speed);
+        if (argNum == 7)
+            context->SetJointSpeed(speed);
+        if (argNum == 6 || argNum == 7)
+            ok = context->MoveL(vals[0], vals[1], vals[2], vals[3], vals[4], vals[5]);
+    }
 
-            break;
+    if (!ok)
+    {
+        ReplyCommandResult("error limit/ik");
+        return osMessageQueueGetSpace(commandFifo);
+    }
 
-        // ------ 可打断模式：不等待运动完成，立即回复 ------
-        case COMMAND_TARGET_POINT_INTERRUPTABLE:
-            if (_cmd[0] == '>' || _cmd[0] == '&')
-            {
-                float joints[6];
-                float speed;
+    context->MoveJoints(context->targetJoints);
 
-                if (_cmd[0] == '>')
-                    argNum = sscanf(_cmd.c_str(), ">%f,%f,%f,%f,%f,%f,%f", joints, joints + 1, joints + 2,
-                                    joints + 3, joints + 4, joints + 5, &speed);
-                if (_cmd[0] == '&')
-                    argNum = sscanf(_cmd.c_str(), "&%f,%f,%f,%f,%f,%f,%f", joints, joints + 1, joints + 2,
-                                    joints + 3, joints + 4, joints + 5, &speed);
-                if (argNum == 6)
-                {
-                    context->MoveJ(joints[0], joints[1], joints[2],
-                                   joints[3], joints[4], joints[5]);
-                } else if (argNum == 7)
-                {
-                    context->SetJointSpeed(speed);
-                    context->MoveJ(joints[0], joints[1], joints[2],
-                                   joints[3], joints[4], joints[5]);
-                }
-                Respond(*usbStreamOutputPtr, "ok");
-                Respond(*uart4StreamOutputPtr, "ok");
-            } else if (_cmd[0] == '@')
-            {
-                float pose[6];
-                float speed;
-
-                argNum = sscanf(_cmd.c_str(), "@%f,%f,%f,%f,%f,%f,%f", pose, pose + 1, pose + 2,
-                                pose + 3, pose + 4, pose + 5, &speed);
-                if (argNum == 6)
-                {
-                    context->MoveL(pose[0], pose[1], pose[2], pose[3], pose[4], pose[5]);
-                } else if (argNum == 7)
-                {
-                    context->SetJointSpeed(speed);
-                    context->MoveL(pose[0], pose[1], pose[2], pose[3], pose[4], pose[5]);
-                }
-                Respond(*usbStreamOutputPtr, "ok");
-                Respond(*uart4StreamOutputPtr, "ok");
-            }
-            break;
-
-        // ------ 电机调谐模式：命令由TuningHelper处理 ------
-        case COMMAND_MOTOR_TUNING:
-            break;
+    if (context->commandMode == COMMAND_TARGET_POINT_SEQUENTIAL ||
+        context->commandMode == COMMAND_CONTINUES_TRAJECTORY)
+    {
+        bool finishedOk = WaitMotionFinish(context);
+        ReplyCommandResult(finishedOk ? "ok" : "stopped");
+    }
+    else
+    {
+        ReplyCommandResult("ok");
     }
 
     return osMessageQueueGetSpace(commandFifo);

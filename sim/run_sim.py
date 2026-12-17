@@ -43,6 +43,31 @@ LOWER_LIMITS = [math.radians(lo) for lo, _ in JOINT_LIMITS_DEG]
 UPPER_LIMITS = [math.radians(hi) for _, hi in JOINT_LIMITS_DEG]
 JOINT_RANGES = [hi - lo for lo, hi in zip(LOWER_LIMITS, UPPER_LIMITS)]
 
+# 真机固件坐标系限位与角度换算 (J3_fw = J3_urdf + 90°, 其余轴 1:1 一致)
+FW_JOINT_LIMITS_DEG = [
+    (-170.0, 170.0),   # J1
+    (-73.0,   90.0),   # J2
+    (35.0,   180.0),   # J3 (真机固件 35°~180°; 90°=L形, 180°=折叠)
+    (-180.0, 180.0),   # J4
+    (-120.0, 120.0),   # J5
+    (-720.0, 720.0),   # J6
+]
+FW_REST_DEG = [0.0, -73.0, 180.0, 0.0, 0.0, 0.0]
+
+
+def fw_deg_to_urdf_rad(fw_deg):
+    """真机固件角度(度) -> URDF 仿真关节角(弧度)"""
+    out = [math.radians(a) for a in fw_deg]
+    out[2] = math.radians(fw_deg[2] - 90.0)
+    return out
+
+
+def urdf_rad_to_fw_deg(q_rad):
+    """URDF 仿真关节角(弧度) -> 真机固件角度(度)"""
+    out = [math.degrees(r) for r in q_rad]
+    out[2] += 90.0
+    return out
+
 # 典型姿态 (弧度, URDF 坐标系)
 # 待机位: 轻微后收避让俯拍相机视野，同时远离关节限位与奇异点
 STANDBY_JOINTS = [0.0, math.radians(-22.0), math.radians(32.0), 0.0, math.radians(78.0), 0.0]
@@ -685,8 +710,8 @@ def run_gui():
     root = tk.Tk()
     root.title("木子晓汶一代 机械臂仿真控制台")
     root.configure(bg="#11161f")
-    root.geometry("430x820+24+28")
-    root.minsize(390, 700)
+    root.geometry("460x890+24+20")
+    root.minsize(420, 760)
 
     font_title = ("Microsoft YaHei UI", 11, "bold")
     font_norm = ("Microsoft YaHei UI", 9)
@@ -735,9 +760,9 @@ def run_gui():
             ik_vars[2].set(round(float(ee_pos[2]) * 1000.0, 1))
             status_var.set("已切换：末端 XYZ 逆解手控")
         else:
-            q_cur = sim.get_joint_positions()
+            fw_cur = urdf_rad_to_fw_deg(sim.get_joint_positions())
             for i in range(6):
-                joint_vars[i].set(round(math.degrees(q_cur[i]), 1))
+                joint_vars[i].set(round(fw_cur[i], 1))
             status_var.set("已切换：关节角手控 (J1~J6)")
 
     for text, val in [("关节角手控 (J1~J6)", "joint"), ("末端 XYZ 逆解手控", "ik")]:
@@ -755,10 +780,12 @@ def run_gui():
             font=font_norm,
         ).pack(side="left", padx=8)
 
-    # ---- 6 关节中文滑块区 ----
+    # ---- 6 关节中文滑块区 (与真机固件角度 1:1 对齐) ----
     joint_card = tk.Frame(root, bg="#18202c", highlightbackground="#283548", highlightthickness=1, padx=12, pady=8)
     joint_card.pack(fill="x", padx=12, pady=4)
-    tk.Label(joint_card, text="关节角控制 (度)", bg="#18202c", fg="#94a3b8", font=font_bold).pack(anchor="w", pady=(0, 4))
+    tk.Label(
+        joint_card, text="关节角控制 (真机固件度，J3: 90°=L形 / 180°=折叠)", bg="#18202c", fg="#94a3b8", font=font_bold
+    ).pack(anchor="w", pady=(0, 4))
 
     joint_cn = [
         "J1 底座旋转",
@@ -769,18 +796,36 @@ def run_gui():
         "J6 法兰旋转",
     ]
     joint_vars = []
-    for idx, (label_cn, (lo, hi), init_rad) in enumerate(zip(joint_cn, JOINT_LIMITS_DEG, STANDBY_JOINTS)):
+    cmd_multi_var = tk.StringVar()
+    cmd_single_var = tk.StringVar()
+
+    def update_serial_hint(fw_vals=None):
+        if fw_vals is None:
+            fw_vals = [float(v.get()) for v in joint_vars]
+        cmd_multi_var.set("真机多轴: >" + ",".join(f"{x:.1f}" for x in fw_vals) + ",20")
+        deltas = [fw_vals[i] - FW_REST_DEG[i] for i in range(6)]
+        cmd_single_var.set(
+            "相对折叠(#SET_ANGLE): " + " ".join(f"{i+1}:{deltas[i]:+.0f}" for i in range(6))
+        )
+
+    for idx, (label_cn, (lo, hi), init_fw_deg) in enumerate(
+        zip(joint_cn, FW_JOINT_LIMITS_DEG, urdf_rad_to_fw_deg(STANDBY_JOINTS))
+    ):
         s_lo, s_hi = (-360.0, 360.0) if idx == 5 else (lo, hi)
         row = tk.Frame(joint_card, bg="#18202c")
         row.pack(fill="x", pady=1)
         tk.Label(row, text=label_cn, width=12, anchor="w", bg="#18202c", fg="#e2e8f0", font=font_norm).pack(side="left")
-        var = tk.DoubleVar(value=round(math.degrees(init_rad), 1))
+        var = tk.DoubleVar(value=round(init_fw_deg, 1))
         joint_vars.append(var)
         val_lbl = tk.Label(row, text=f"{var.get():6.1f}°", width=7, anchor="e", bg="#18202c", fg="#38bdf8", font=font_mono)
         val_lbl.pack(side="right")
 
         def _make_lbl_cb(v, lbl):
-            return lambda *_: lbl.config(text=f"{v.get():6.1f}°")
+            def _cb(*_):
+                lbl.config(text=f"{v.get():6.1f}°")
+                if mode_var.get() == "joint" and len(joint_vars) == 6:
+                    update_serial_hint()
+            return _cb
 
         var.trace_add("write", _make_lbl_cb(var, val_lbl))
         tk.Scale(
@@ -799,6 +844,20 @@ def run_gui():
             bd=0,
             sliderrelief="flat",
         ).pack(side="right", fill="x", expand=True, padx=4)
+
+    update_serial_hint()
+    hint_box = tk.Frame(joint_card, bg="#0f172a", padx=6, pady=4)
+    hint_box.pack(fill="x", pady=(6, 0))
+    tk.Entry(
+        hint_box, textvariable=cmd_multi_var, state="readonly",
+        readonlybackground="#0f172a", fg="#34d399", font=("Consolas", 8),
+        relief="flat", bd=0, highlightthickness=0
+    ).pack(fill="x")
+    tk.Entry(
+        hint_box, textvariable=cmd_single_var, state="readonly",
+        readonlybackground="#0f172a", fg="#38bdf8", font=("Consolas", 8),
+        relief="flat", bd=0, highlightthickness=0
+    ).pack(fill="x")
 
     # ---- 末端 XYZ 逆解滑块区 (mm) ----
     ik_card = tk.Frame(root, bg="#18202c", highlightbackground="#283548", highlightthickness=1, padx=12, pady=8)
@@ -848,9 +907,10 @@ def run_gui():
     btn_card.pack(fill="x", padx=12)
 
     def sync_sliders_from_sim():
-        q_cur = sim.get_joint_positions()
+        fw_cur = urdf_rad_to_fw_deg(sim.get_joint_positions())
         for i in range(6):
-            joint_vars[i].set(round(math.degrees(q_cur[i]), 1))
+            joint_vars[i].set(round(fw_cur[i], 1))
+        update_serial_hint(fw_cur)
         ee_pos, _ = sim.get_ee_pose()
         ik_vars[0].set(round(float(ee_pos[0]) * 1000.0, 1))
         ik_vars[1].set(round(float(ee_pos[1]) * 1000.0, 1))
@@ -891,6 +951,7 @@ def run_gui():
     def set_buttons_busy(busy: bool):
         demo_btn.config(state=("disabled" if busy else "normal"))
         stop_btn.config(state=("normal" if busy else "disabled"))
+        fold_btn.config(state=("disabled" if busy else "normal"))
         standby_btn.config(state=("disabled" if busy else "normal"))
         home_btn.config(state=("disabled" if busy else "normal"))
         reset_btn.config(state=("disabled" if busy else "normal"))
@@ -930,8 +991,9 @@ def run_gui():
             return
         sim.release_workpiece()
         mode_var.set("joint")
+        fw_target = urdf_rad_to_fw_deg(pose_rad)
         for i in range(6):
-            joint_vars[i].set(round(math.degrees(pose_rad[i]), 1))
+            joint_vars[i].set(round(fw_target[i], 1))
         sim.set_joint_targets(pose_rad)
         status_var.set(label_txt)
 
@@ -958,21 +1020,26 @@ def run_gui():
 
     row_btn2 = tk.Frame(btn_card, bg="#11161f")
     row_btn2.pack(fill="x")
-    standby_btn = tk.Button(
-        row_btn2, text="回待机位", command=lambda: on_go_pose(STANDBY_JOINTS, "已切换：待机位"),
+    fold_btn = tk.Button(
+        row_btn2, text="折叠位(!RESET)", command=lambda: on_go_pose(REST_JOINTS, "已切换：折叠位 (!RESET: 0,-73,180,0,0,0)"),
         bg="#1e293b", fg="#e2e8f0", font=font_norm, relief="flat", pady=5
     )
-    standby_btn.pack(side="left", fill="x", expand=True, padx=(0, 4))
+    fold_btn.pack(side="left", fill="x", expand=True, padx=(0, 3))
     home_btn = tk.Button(
-        row_btn2, text="L形零位", command=lambda: on_go_pose(HOME_JOINTS, "已切换：L形零位"),
+        row_btn2, text="L形零位(!HOME)", command=lambda: on_go_pose(HOME_JOINTS, "已切换：L形零位 (!HOME: 0,0,90,0,0,0)"),
         bg="#1e293b", fg="#e2e8f0", font=font_norm, relief="flat", pady=5
     )
-    home_btn.pack(side="left", fill="x", expand=True, padx=4)
+    home_btn.pack(side="left", fill="x", expand=True, padx=3)
+    standby_btn = tk.Button(
+        row_btn2, text="待机位", command=lambda: on_go_pose(STANDBY_JOINTS, "已切换：待机位"),
+        bg="#1e293b", fg="#e2e8f0", font=font_norm, relief="flat", pady=5
+    )
+    standby_btn.pack(side="left", fill="x", expand=True, padx=3)
     reset_btn = tk.Button(
         row_btn2, text="重置场景", command=on_reset_scene,
         bg="#1e293b", fg="#e2e8f0", font=font_norm, relief="flat", pady=5
     )
-    reset_btn.pack(side="left", fill="x", expand=True, padx=(4, 0))
+    reset_btn.pack(side="left", fill="x", expand=True, padx=(3, 0))
 
     # ---- 500mm 俯拍摄像头实时预览小窗 ----
     cam_card = tk.Frame(root, bg="#18202c", highlightbackground="#283548", highlightthickness=1, padx=10, pady=8)
@@ -1002,7 +1069,7 @@ def run_gui():
                     break
 
                 if mode_var.get() == "joint":
-                    q_cmd = [math.radians(v.get()) for v in joint_vars]
+                    q_cmd = fw_deg_to_urdf_rad([v.get() for v in joint_vars])
                     sim.set_joint_targets(q_cmd)
                 else:
                     tx = ik_vars[0].get() / 1000.0
@@ -1011,6 +1078,7 @@ def run_gui():
                     tyaw = math.radians(ik_vars[3].get())
                     q_cmd = sim.solve_ik([tx, ty, tz], yaw_rad=tyaw)
                     sim.set_joint_targets(q_cmd)
+                    update_serial_hint(urdf_rad_to_fw_deg(sim.get_joint_positions()))
 
                 for _ in range(SUBSTEPS_PER_FRAME):
                     p.stepSimulation()
