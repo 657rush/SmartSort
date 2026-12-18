@@ -9,7 +9,8 @@ SmartSort/
 ├── firmware/
 │   └── arm-ctrl/           # STM32F405 主控主线固件（基于 ref-pid-tune 演进）
 ├── vision/
-│   └── hand_demo/          # 香橙派 AIpro（Ascend NPU）视觉推理与推流脚本
+│   ├── hand_demo/          # 香橙派 AIpro（Ascend NPU）视觉推理与推流脚本
+│   └── esp32-s3-cam/       # ESP32-S3 CAM 图像采集固件（Arduino，WiFi 配网 + /capture + MJPEG）
 ├── cloud/
 │   └── video_demo/         # 阿里云公网服务端（Flask + Waitress + MJPEG 看板）
 ├── sim/                    # PyBullet 1:1 真机仿真环境（木子晓汶一代 CAD）
