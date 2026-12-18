@@ -1169,6 +1169,7 @@ def run_gui():
                 f"末端 TCP: X={ee_pos[0]*1000:5.1f}  Y={ee_pos[1]*1000:5.1f}  Z={ee_pos[2]*1000:5.1f} mm"
             )
             update_overhead_preview()
+            update_3d_view()
             root.update()
         except tk.TclError:
             state["closed"] = True
