@@ -18,16 +18,28 @@ import os
 import sys
 import time
 
-import numpy as np
 import pybullet as p
-import pybullet_data
 from PIL import Image, ImageDraw, ImageFont
+
+from sim_config import (
+    CAMERA_DEFAULT,
+    CAMERA_LIMITS,
+    CAMERA_PRESETS,
+    app_dir,
+    camera_frame,
+    ensure_gpu_preference,
+    is_frozen,
+    load_camera_config,
+    normalize_camera,
+    resource_path,
+    save_camera_config,
+)
 
 # ======================== 路径与参数常量 ========================
 
 SIM_DIR = os.path.dirname(os.path.abspath(__file__))
-URDF_PATH = os.path.join(SIM_DIR, "model_a_dummy", "model_a_dummy_v1.urdf")
-PREVIEW_PATH = os.path.join(SIM_DIR, "preview_muzi_v1.png")
+URDF_PATH = resource_path("model_a_dummy", "model_a_dummy_v1.urdf")
+PREVIEW_PATH = os.path.join(app_dir(), "preview_muzi_v1.png")
 
 # 真机固件限位 (弧度, 已换算至 URDF 零位系; J3_fw = J3_urdf + 90°)
 JOINT_NAMES = ["Joint1", "Joint2", "Joint3", "Joint4", "Joint5", "Joint6"]
@@ -92,10 +104,8 @@ WORKPIECES_CONFIG = [
     {"bin_idx": 3, "pos": (0.225,  0.045, 0.009), "size": (0.030, 0.022, 0.016), "rgba": (0.96, 0.80, 0.16, 1.0)},
 ]
 
-# 500mm 高度虚拟俯拍摄像头配置 (模拟 ESP32-CAM 俯拍机位)
-OVERHEAD_CAM_EYE = [0.155, 0.0, 0.50]
-OVERHEAD_CAM_TARGET = [0.155, 0.0, 0.0]
-OVERHEAD_CAM_UP = [1.0, 0.0, 0.0]  # 图像上方朝 +X
+# 虚拟俯拍摄像头默认位姿由 sim_config 管理 (位置/倾角/偏航/FOV 可在界面拖动或数值设置,
+# 保存在 config/camera.json), 默认值是 (155, 0, 500) mm 正俯视、图像上方朝 +X、FOV 56°。
 
 # 60 FPS 平滑动画节拍 (每帧推进 4 个 240 Hz 物理子步 = 1/60s 精确真实墙钟)
 SIM_HZ = 240
@@ -155,7 +165,6 @@ class MuziDummySim:
     def __init__(self, gui: bool = True):
         self.gui = gui
         self.client_id = p.connect(p.GUI if gui else p.DIRECT)
-        p.setAdditionalSearchPath(pybullet_data.getDataPath())
         p.setGravity(0, 0, -9.81)
         p.setTimeStep(1.0 / 240.0)
         p.setPhysicsEngineParameter(numSolverIterations=100)
@@ -179,6 +188,8 @@ class MuziDummySim:
         self.ee_link_idx = -1
         self.workpiece_ids = []
         self.grasp_constraint = None
+        self.cam_marker_id = None
+        self.cam_line_ids = []
 
         self._build_environment()
         self._load_robot()
@@ -195,8 +206,8 @@ class MuziDummySim:
         )
 
     def _build_environment(self):
-        # 地面 (置于工作台下方)
-        p.loadURDF("plane.urdf", basePosition=[0, 0, -0.04])
+        # 地面 (置于工作台下方)。使用随工程打包的 assets/plane.urdf，不再依赖 pybullet_data
+        p.loadURDF(resource_path("assets", "plane.urdf"), basePosition=[0, 0, -0.04])
 
         # 工作台桌面 (顶面精确在 z = 0.0)
         self._create_box(
@@ -242,6 +253,52 @@ class MuziDummySim:
             self._create_box([bin_w / 2, wall_t / 2, wall_h / 2], [bx, by - bin_w / 2, wall_h / 2], rgba, mass=0.0)
             self._create_box([wall_t / 2, bin_w / 2, wall_h / 2], [bx + bin_w / 2, by, wall_h / 2], rgba, mass=0.0)
             self._create_box([wall_t / 2, bin_w / 2, wall_h / 2], [bx - bin_w / 2, by, wall_h / 2], rgba, mass=0.0)
+
+    def update_camera_marker(self, cam_cfg):
+        """在 3D 视口中画出虚拟俯拍摄像头的位置球 + 视锥线框（仅 GUI 模式）。"""
+        if not self.gui:
+            return
+        fr = camera_frame(cam_cfg)
+        pos, fwd, up, right = fr["pos"], fr["fwd"], fr["up"], fr["right"]
+
+        if self.cam_marker_id is None:
+            vis = p.createVisualShape(
+                p.GEOM_SPHERE, radius=0.022, rgbaColor=[0.18, 0.82, 1.0, 1.0],
+            )
+            self.cam_marker_id = p.createMultiBody(
+                baseMass=0.0,
+                baseCollisionShapeIndex=-1,
+                baseVisualShapeIndex=vis,
+                basePosition=pos,
+            )
+        else:
+            p.resetBasePositionAndOrientation(self.cam_marker_id, pos, [0.0, 0.0, 0.0, 1.0])
+
+        ct = max(0.05, -fwd[2])
+        dist = max(0.05, pos[2] / ct)
+        half_h = dist * math.tan(math.radians(fr["fov"]) / 2.0)
+        half_w = half_h * (4.0 / 3.0)  # 与 300x225 预览画面的 4:3 宽高比一致
+        center = [pos[i] + fwd[i] * dist for i in range(3)]
+        corners = []
+        for sr, su in ((1, 1), (-1, 1), (-1, -1), (1, -1)):
+            corners.append([
+                center[i] + right[i] * sr * half_w + up[i] * su * half_h
+                for i in range(3)
+            ])
+
+        segs = []
+        for c in corners:
+            segs.append((pos, c))
+        for i in range(4):
+            segs.append((corners[i], corners[(i + 1) % 4]))
+
+        color = [0.25, 0.85, 1.0]
+        ids = []
+        for i, (a, b) in enumerate(segs):
+            old_id = self.cam_line_ids[i] if i < len(self.cam_line_ids) else -1
+            lid = p.addUserDebugLine(a, b, lineColorRGB=color, lineWidth=1.4, replaceItemUniqueId=old_id)
+            ids.append(lid)
+        self.cam_line_ids = ids
 
     def _load_robot(self):
         if not os.path.exists(URDF_PATH):
@@ -310,7 +367,7 @@ class MuziDummySim:
 
     def get_ee_pose(self):
         state = p.getLinkState(self.robot_id, self.ee_link_idx, computeForwardKinematics=True)
-        return np.array(state[4], dtype=float), np.array(state[5], dtype=float)
+        return list(state[4]), list(state[5])
 
     def set_joint_targets(self, q_rad, max_force=150.0):
         p.setJointMotorControlArray(
@@ -343,14 +400,14 @@ class MuziDummySim:
         )
         # 严格钳位在真机关节限位内
         q_clamped = [
-            float(np.clip(q_sol[i], LOWER_LIMITS[i], UPPER_LIMITS[i]))
+            float(min(max(q_sol[i], LOWER_LIMITS[i]), UPPER_LIMITS[i]))
             for i in range(6)
         ]
         return q_clamped
 
     def move_to_joints(self, target_q, duration_s=0.65, realtime=False, step_cb=None):
-        start_q = np.array(self.get_joint_positions(), dtype=float)
-        end_q = np.array(target_q, dtype=float)
+        start_q = [float(v) for v in self.get_joint_positions()]
+        end_q = [float(v) for v in target_q]
         steps = max(20, int(duration_s * SIM_HZ))
         settle_steps = 30
         total_steps = steps + settle_steps
@@ -361,7 +418,7 @@ class MuziDummySim:
                     # 五次多项式平滑插值 (S 曲线起停)
                     t = k / steps
                     s = 10 * t**3 - 15 * t**4 + 6 * t**5
-                    q_cmd = start_q + s * (end_q - start_q)
+                    q_cmd = [start_q[i] + s * (end_q[i] - start_q[i]) for i in range(6)]
                 else:
                     q_cmd = end_q
                 self.set_joint_targets(q_cmd)
@@ -382,7 +439,7 @@ class MuziDummySim:
                         # 五次多项式平滑插值 (S 曲线起停)
                         t = k / steps
                         s = 10 * t**3 - 15 * t**4 + 6 * t**5
-                        q_cmd = start_q + s * (end_q - start_q)
+                        q_cmd = [start_q[i] + s * (end_q[i] - start_q[i]) for i in range(6)]
                     else:
                         q_cmd = end_q
                     self.set_joint_targets(q_cmd)
@@ -432,7 +489,7 @@ class MuziDummySim:
         q_sol = self.solve_ik(target_pos, yaw_rad=yaw_rad)
         self.move_to_joints(q_sol, duration_s=duration_s, realtime=realtime, step_cb=step_cb)
         actual_pos, _ = self.get_ee_pose()
-        err_mm = float(np.linalg.norm(actual_pos - np.array(target_pos)) * 1000.0)
+        err_mm = math.sqrt(sum((float(actual_pos[i]) - float(target_pos[i])) ** 2 for i in range(3))) * 1000.0
         return q_sol, actual_pos, err_mm
 
     def attach_workpiece(self, workpiece_id):
@@ -440,7 +497,7 @@ class MuziDummySim:
         self.release_workpiece()
         ee_pos, ee_orn = self.get_ee_pose()
         obj_pos, obj_orn = p.getBasePositionAndOrientation(workpiece_id)
-        inv_ee_pos, inv_ee_orn = p.invertTransform(ee_pos.tolist(), ee_orn.tolist())
+        inv_ee_pos, inv_ee_orn = p.invertTransform(list(ee_pos), list(ee_orn))
         rel_pos, rel_orn = p.multiplyTransforms(inv_ee_pos, inv_ee_orn, obj_pos, obj_orn)
         self.grasp_constraint = p.createConstraint(
             parentBodyUniqueId=self.robot_id,
@@ -481,8 +538,9 @@ class MuziDummySim:
             lightDiffuseCoeff=0.65,
             lightSpecularCoeff=0.25,
         )
-        rgb = np.asarray(rgba, dtype=np.uint8).reshape((height, width, 4))[:, :, :3]
-        return Image.fromarray(rgb)
+        rgba_bytes = bytes(rgba)
+        img = Image.frombuffer("RGBA", (width, height), rgba_bytes, "raw", "RGBA", 0, 1)
+        return img.convert("RGB")
 
     def run_pick_and_place_demo(
         self,
@@ -491,12 +549,14 @@ class MuziDummySim:
         capture_frames=False,
         step_cb=None,
         status_cb=None,
+        camera_cfg=None,
     ):
         """
         执行完整「待机 → 工件上方 → 降落抓取 → 抬起搬运 → 目标料格释放 → 回待机」验证
         """
         logs = []
         frames = {}
+        cam_fr = camera_frame(camera_cfg or CAMERA_DEFAULT)
 
         def _notify(msg: str):
             if status_cb is not None:
@@ -512,7 +572,7 @@ class MuziDummySim:
                 eye=[0.52, -0.42, 0.40], target=[0.10, 0.0, 0.16], fov=50.0
             )
             frames["overhead_before"] = self.render_camera(
-                eye=OVERHEAD_CAM_EYE, target=OVERHEAD_CAM_TARGET, up=OVERHEAD_CAM_UP, fov=56.0
+                eye=cam_fr["pos"], target=cam_fr["target"], up=cam_fr["up"], fov=cam_fr["fov"]
             )
 
         for idx_num, wp_idx in enumerate(workpiece_indices):
@@ -587,7 +647,7 @@ class MuziDummySim:
                 eye=[0.14, -0.62, 0.28], target=[0.10, 0.0, 0.15], fov=50.0
             )
             frames["overhead_after"] = self.render_camera(
-                eye=OVERHEAD_CAM_EYE, target=OVERHEAD_CAM_TARGET, up=OVERHEAD_CAM_UP, fov=56.0
+                eye=cam_fr["pos"], target=cam_fr["target"], up=cam_fr["up"], fov=cam_fr["fov"]
             )
 
         return logs, frames
@@ -662,20 +722,33 @@ def run_headless():
     sim.reset_joints(HOME_JOINTS)
     base_aabb_min, base_aabb_max = p.getAABB(sim.robot_id, 0)
     ee_home_pos, _ = sim.get_ee_pose()
-    print(f"[尺寸核对] base_link AABB min={np.round(base_aabb_min, 4)}, max={np.round(base_aabb_max, 4)}")
-    print(f"[尺寸核对] L形零位 (q=0) ee_link TCP 位置: {np.round(ee_home_pos, 4)} m")
+    _r4 = lambda xs: [round(float(x), 4) for x in xs]
+    print(f"[尺寸核对] base_link AABB min={_r4(base_aabb_min)}, max={_r4(base_aabb_max)}")
+    print(f"[尺寸核对] L形零位 (q=0) ee_link TCP 位置: {_r4(ee_home_pos)} m")
 
-    # 3. 执行全部 4 个工件完整分拣演示 (红/蓝/绿/黄四格全覆盖)
-    logs, frames = sim.run_pick_and_place_demo(workpiece_indices=(0, 1, 2, 3), realtime=False, capture_frames=True)
+    # 3. 执行全部 4 个工件完整分拣演示 (红/蓝/绿/黄四格全覆盖, 俯拍使用已保存的相机位姿)
+    camera_cfg = load_camera_config()
+    cam_fr = camera_frame(camera_cfg)
+    print(
+        f"[虚拟摄像头] 位置=({camera_cfg['x_mm']:.0f}, {camera_cfg['y_mm']:.0f}, {camera_cfg['z_mm']:.0f}) mm"
+        f" | 倾角={camera_cfg['tilt_deg']:.1f}° | 偏航={camera_cfg['yaw_deg']:.1f}° | FOV={camera_cfg['fov_deg']:.1f}°"
+        f" | 对准桌面点=({cam_fr['target'][0]*1000:.0f}, {cam_fr['target'][1]*1000:.0f}) mm"
+    )
+    logs, frames = sim.run_pick_and_place_demo(
+        workpiece_indices=(0, 1, 2, 3),
+        realtime=False,
+        capture_frames=True,
+        camera_cfg=camera_cfg,
+    )
 
     print("\n[轨迹与逆解误差验收]")
     max_err_mm = 0.0
     for step_name, tgt, act, err_mm in logs:
         if tgt is None:
-            print(f"  {step_name:<22s} | 实际={np.round(act, 4)}")
+            print(f"  {step_name:<22s} | 实际={_r4(act)}")
         else:
             max_err_mm = max(max_err_mm, err_mm)
-            print(f"  {step_name:<22s} | 目标={np.round(tgt, 4)} | 实际={np.round(act, 4)} | 误差={err_mm:5.2f} mm")
+            print(f"  {step_name:<22s} | 目标={_r4(tgt)} | 实际={_r4(act)} | 误差={err_mm:5.2f} mm")
 
     # 4. 校验全部 4 个工件落入目标料格中心距离
     print("\n[入格落点校验]")
@@ -694,6 +767,132 @@ def run_headless():
     p.disconnect()
 
 
+# ======================== Windows: 窗口一体化 ========================
+
+def _get_root_hwnd(root):
+    import ctypes
+
+    user32 = ctypes.windll.user32
+    try:
+        root.update_idletasks()
+        h = user32.GetAncestor(root.winfo_id(), 2)  # GA_ROOT
+        if h:
+            return int(h)
+    except Exception:
+        pass
+    return int(root.winfo_id())
+
+
+def _find_pybullet_hwnd(pid, exclude_hwnd=0):
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.windll.user32
+    found = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def _enum_cb(hwnd, lparam):
+        try:
+            if hwnd == exclude_hwnd or not user32.IsWindowVisible(hwnd):
+                return True
+            wpid = wintypes.DWORD()
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(wpid))
+            if wpid.value != pid:
+                return True
+            title_buf = ctypes.create_unicode_buffer(256)
+            user32.GetWindowTextW(hwnd, title_buf, 256)
+            found.append((int(hwnd), title_buf.value))
+        except Exception:
+            pass
+        return True
+
+    try:
+        user32.EnumWindows(_enum_cb, 0)
+    except Exception:
+        return 0
+    for h, title in found:
+        if "Bullet" in title or "ExampleBrowser" in title:
+            return h
+    return found[0][0] if found else 0
+
+
+def _arrange_windows(root):
+    """把 PyBullet 的 OpenGL 窗口收编为 Tk 主窗口的附属窗口并左右并排。
+
+    - SetWindowLongPtr(GWLP_HWNDPARENT, Tk 顶层 hwnd): 任务栏只保留一个入口,
+      Alt+Tab 作为一个窗口组, 最小化/恢复/切出切回都跟着 Tk 主窗口一起回来。
+    - MoveWindow: 3D 窗口固定摆在控制台右侧并填满剩余屏幕区域。
+    """
+    if sys.platform != "win32":
+        return
+    import ctypes
+
+    user32 = ctypes.windll.user32
+    try:
+        root.update_idletasks()
+        hwnd_tk = _get_root_hwnd(root)
+        hwnd_gl = _find_pybullet_hwnd(os.getpid(), hwnd_tk)
+        if not hwnd_gl:
+            print("[GUI] 未找到 PyBullet 窗口句柄，跳过窗口一体化", flush=True)
+            return
+
+        GWLP_HWNDPARENT = -8
+        user32.SetWindowLongPtrW.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p]
+        user32.SetWindowLongPtrW.restype = ctypes.c_void_p
+        user32.SetWindowLongPtrW(ctypes.c_void_p(hwnd_gl), GWLP_HWNDPARENT, ctypes.c_void_p(hwnd_tk))
+
+        user32.SetWindowPos.argtypes = [
+            ctypes.c_void_p, ctypes.c_void_p,
+            ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_uint,
+        ]
+        user32.SetWindowPos.restype = ctypes.c_bool
+        # 刷新窗口框/任务栏标记（不改位置大小和层级）
+        user32.SetWindowPos(
+            ctypes.c_void_p(hwnd_gl), None, 0, 0, 0, 0,
+            0x0001 | 0x0002 | 0x0004 | 0x0020,
+        )
+
+        sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
+        # 用系统工作区（排除任务栏）做布局边界
+        from ctypes import wintypes
+        rect = wintypes.RECT()
+        user32.SystemParametersInfoW.argtypes = [ctypes.c_uint, ctypes.c_uint, ctypes.c_void_p, ctypes.c_uint]
+        user32.SystemParametersInfoW(48, 0, ctypes.byref(rect), 0)  # SPI_GETWORKAREA
+        work_w = (rect.right - rect.left) or sw
+        work_h = (rect.bottom - rect.top) or sh
+        work_top = rect.top
+
+        req_w, req_h = root.winfo_reqwidth(), root.winfo_reqheight()
+        win_w = max(560, req_w)
+        win_h = min(max(req_h, 820), work_h - 44)  # 留出标题栏和边距
+        x_tk, y_tk = max(4, rect.left + 6), work_top + 4
+        root.geometry(f"{win_w}x{win_h}+{x_tk}+{y_tk}")
+
+        gx = x_tk + win_w + 10
+        gy = work_top + 30
+        gw = max(640, rect.right - gx - 8)
+        gh = max(480, rect.bottom - gy - 8)
+        print(
+            f"[GUI] 布局: req={req_w}x{req_h} 工作区={work_w}x{work_h} "
+            f"Tk={win_w}x{win_h}@{x_tk},{y_tk} 3D={gw}x{gh}@{gx},{gy}",
+            flush=True,
+        )
+        user32.MoveWindow.argtypes = [
+            ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_bool,
+        ]
+        user32.MoveWindow.restype = ctypes.c_bool
+        user32.MoveWindow(ctypes.c_void_p(hwnd_gl), gx, gy, gw, gh, True)
+        print(
+            f"[GUI] 窗口已一体化: Tk=0x{hwnd_tk:X} 3D(owner)=0x{hwnd_gl:X} "
+            f"| Tk {win_w}x{win_h} @({x_tk},{y_tk}) | 3D {gw}x{gh} @({gx},{gy})",
+            flush=True,
+        )
+    except Exception as exc:
+        print(f"[GUI] 窗口一体化失败(不影响运行): {exc}", flush=True)
+
+
+# ======================== GUI ========================
+
 def run_gui():
     import ctypes
     import tkinter as tk
@@ -705,18 +904,22 @@ def run_gui():
         pass
 
     sim = MuziDummySim(gui=True)
+    camera_cfg = load_camera_config()
+    sim.update_camera_marker(camera_cfg)
     print("[GUI] 木子晓汶一代 3D 纯净视口 + 高清中文控制台已启动！", flush=True)
 
     root = tk.Tk()
     root.title("木子晓汶一代 机械臂仿真控制台")
     root.configure(bg="#11161f")
-    root.geometry("460x890+24+20")
-    root.minsize(420, 760)
+    root.geometry("500x930+10+8")
+    root.minsize(480, 820)
 
     font_title = ("Microsoft YaHei UI", 11, "bold")
     font_norm = ("Microsoft YaHei UI", 9)
     font_bold = ("Microsoft YaHei UI", 9, "bold")
+    font_small = ("Microsoft YaHei UI", 8)
     font_mono = ("Consolas", 9)
+    font_mono_s = ("Consolas", 8)
 
     state = {
         "closed": False,
@@ -724,6 +927,9 @@ def run_gui():
         "cancel_demo": False,
         "last_cam_t": 0.0,
         "photo": None,
+        "cam_cfg": dict(camera_cfg),
+        "cam_save_job": None,
+        "preview_rect": (0, 0, 300, 225),
     }
 
     def on_close():
@@ -733,8 +939,8 @@ def run_gui():
     root.protocol("WM_DELETE_WINDOW", on_close)
 
     # ---- 顶部状态与实时末端坐标 ----
-    top_card = tk.Frame(root, bg="#18202c", highlightbackground="#283548", highlightthickness=1, padx=12, pady=10)
-    top_card.pack(fill="x", padx=12, pady=(10, 6))
+    top_card = tk.Frame(root, bg="#18202c", highlightbackground="#283548", highlightthickness=1, padx=10, pady=4)
+    top_card.pack(fill="x", padx=10, pady=(4, 2))
 
     tk.Label(
         top_card, text="木子晓汶一代 · 6轴机械臂仿真控制台", bg="#18202c", fg="#e6edf7", font=font_title
@@ -742,12 +948,12 @@ def run_gui():
 
     status_var = tk.StringVar(value="就绪：可拖动滑块或点击自动演示")
     tcp_var = tk.StringVar(value="末端 TCP: X=--- mm  Y=--- mm  Z=--- mm")
-    tk.Label(top_card, textvariable=status_var, bg="#18202c", fg="#34d399", font=font_bold).pack(anchor="w", pady=(4, 2))
+    tk.Label(top_card, textvariable=status_var, bg="#18202c", fg="#34d399", font=font_bold).pack(anchor="w", pady=(2, 1))
     tk.Label(top_card, textvariable=tcp_var, bg="#18202c", fg="#94a3b8", font=font_mono).pack(anchor="w")
 
     # ---- 控制模式切换 ----
-    mode_card = tk.Frame(root, bg="#18202c", highlightbackground="#283548", highlightthickness=1, padx=12, pady=8)
-    mode_card.pack(fill="x", padx=12, pady=4)
+    mode_card = tk.Frame(root, bg="#18202c", highlightbackground="#283548", highlightthickness=1, padx=10, pady=2)
+    mode_card.pack(fill="x", padx=10, pady=2)
 
     mode_var = tk.StringVar(value="joint")
     tk.Label(mode_card, text="控制模式：", bg="#18202c", fg="#cbd5e1", font=font_bold).pack(side="left")
@@ -781,11 +987,11 @@ def run_gui():
         ).pack(side="left", padx=8)
 
     # ---- 6 关节中文滑块区 (与真机固件角度 1:1 对齐) ----
-    joint_card = tk.Frame(root, bg="#18202c", highlightbackground="#283548", highlightthickness=1, padx=12, pady=8)
-    joint_card.pack(fill="x", padx=12, pady=4)
+    joint_card = tk.Frame(root, bg="#18202c", highlightbackground="#283548", highlightthickness=1, padx=10, pady=3)
+    joint_card.pack(fill="x", padx=10, pady=2)
     tk.Label(
         joint_card, text="关节角控制 (真机固件度，J3: 90°=L形 / 180°=折叠)", bg="#18202c", fg="#94a3b8", font=font_bold
-    ).pack(anchor="w", pady=(0, 4))
+    ).pack(anchor="w", pady=(0, 1))
 
     joint_cn = [
         "J1 底座旋转",
@@ -813,8 +1019,8 @@ def run_gui():
     ):
         s_lo, s_hi = (-360.0, 360.0) if idx == 5 else (lo, hi)
         row = tk.Frame(joint_card, bg="#18202c")
-        row.pack(fill="x", pady=1)
-        tk.Label(row, text=label_cn, width=12, anchor="w", bg="#18202c", fg="#e2e8f0", font=font_norm).pack(side="left")
+        row.pack(fill="x")
+        tk.Label(row, text=label_cn, width=11, anchor="w", bg="#18202c", fg="#e2e8f0", font=font_norm).pack(side="left")
         var = tk.DoubleVar(value=round(init_fw_deg, 1))
         joint_vars.append(var)
         val_lbl = tk.Label(row, text=f"{var.get():6.1f}°", width=7, anchor="e", bg="#18202c", fg="#38bdf8", font=font_mono)
@@ -836,7 +1042,9 @@ def run_gui():
             orient="horizontal",
             variable=var,
             showvalue=False,
-            length=190,
+            length=150,
+            width=8,
+            sliderlength=16,
             bg="#18202c",
             fg="#e2e8f0",
             troughcolor="#0b1018",
@@ -846,23 +1054,23 @@ def run_gui():
         ).pack(side="right", fill="x", expand=True, padx=4)
 
     update_serial_hint()
-    hint_box = tk.Frame(joint_card, bg="#0f172a", padx=6, pady=4)
-    hint_box.pack(fill="x", pady=(6, 0))
+    hint_box = tk.Frame(joint_card, bg="#0f172a", padx=6, pady=3)
+    hint_box.pack(fill="x", pady=(2, 0))
     tk.Entry(
         hint_box, textvariable=cmd_multi_var, state="readonly",
-        readonlybackground="#0f172a", fg="#34d399", font=("Consolas", 8),
+        readonlybackground="#0f172a", fg="#34d399", font=font_mono_s,
         relief="flat", bd=0, highlightthickness=0
     ).pack(fill="x")
     tk.Entry(
         hint_box, textvariable=cmd_single_var, state="readonly",
-        readonlybackground="#0f172a", fg="#38bdf8", font=("Consolas", 8),
+        readonlybackground="#0f172a", fg="#38bdf8", font=font_mono_s,
         relief="flat", bd=0, highlightthickness=0
     ).pack(fill="x")
 
     # ---- 末端 XYZ 逆解滑块区 (mm) ----
-    ik_card = tk.Frame(root, bg="#18202c", highlightbackground="#283548", highlightthickness=1, padx=12, pady=8)
-    ik_card.pack(fill="x", padx=12, pady=4)
-    tk.Label(ik_card, text="末端位置逆解控制 (毫米 / 度)", bg="#18202c", fg="#94a3b8", font=font_bold).pack(anchor="w", pady=(0, 4))
+    ik_card = tk.Frame(root, bg="#18202c", highlightbackground="#283548", highlightthickness=1, padx=10, pady=3)
+    ik_card.pack(fill="x", padx=10, pady=2)
+    tk.Label(ik_card, text="末端位置逆解控制 (毫米 / 度)", bg="#18202c", fg="#94a3b8", font=font_bold).pack(anchor="w", pady=(0, 1))
 
     ee_init, _ = sim.get_ee_pose()
     ik_specs = [
@@ -874,8 +1082,8 @@ def run_gui():
     ik_vars = []
     for label_cn, lo, hi, init_val, unit in ik_specs:
         row = tk.Frame(ik_card, bg="#18202c")
-        row.pack(fill="x", pady=1)
-        tk.Label(row, text=label_cn, width=12, anchor="w", bg="#18202c", fg="#e2e8f0", font=font_norm).pack(side="left")
+        row.pack(fill="x")
+        tk.Label(row, text=label_cn, width=11, anchor="w", bg="#18202c", fg="#e2e8f0", font=font_norm).pack(side="left")
         var = tk.DoubleVar(value=init_val)
         ik_vars.append(var)
         val_lbl = tk.Label(row, text=f"{var.get():6.1f}{unit}", width=8, anchor="e", bg="#18202c", fg="#fbbf24", font=font_mono)
@@ -893,7 +1101,9 @@ def run_gui():
             orient="horizontal",
             variable=var,
             showvalue=False,
-            length=180,
+            length=150,
+            width=8,
+            sliderlength=16,
             bg="#18202c",
             fg="#e2e8f0",
             troughcolor="#0b1018",
@@ -903,8 +1113,8 @@ def run_gui():
         ).pack(side="right", fill="x", expand=True, padx=4)
 
     # ---- 操作按钮区 ----
-    btn_card = tk.Frame(root, bg="#11161f", pady=4)
-    btn_card.pack(fill="x", padx=12)
+    btn_card = tk.Frame(root, bg="#11161f", pady=2)
+    btn_card.pack(fill="x", padx=10)
 
     def sync_sliders_from_sim():
         fw_cur = urdf_rad_to_fw_deg(sim.get_joint_positions())
@@ -916,23 +1126,13 @@ def run_gui():
         ik_vars[1].set(round(float(ee_pos[1]) * 1000.0, 1))
         ik_vars[2].set(round(float(ee_pos[2]) * 1000.0, 1))
 
-    def update_overhead_preview(force=False):
-        if state["closed"] or not preview_var.get():
-            return
-        now = time.perf_counter()
-        if not force and (now - state["last_cam_t"] < 0.25):
-            return
-        state["last_cam_t"] = now
-        try:
-            pil_img = sim.render_camera(
-                OVERHEAD_CAM_EYE, OVERHEAD_CAM_TARGET, up=OVERHEAD_CAM_UP, width=300, height=225, fov=56.0
-            )
-            photo = ImageTk.PhotoImage(pil_img)
-            state["photo"] = photo
-            cam_lbl.config(image=photo)
-        except Exception:
-            pass
+    # ---- 摄像头 / 预览相关（占位，稍后下方实现） ----
+    preview_var = tk.BooleanVar(value=True)
 
+    def update_overhead_preview(force=False):
+        return
+
+    # ---- 按钮回调 ----
     def update_ui_tick():
         if state["closed"] or not p.isConnected():
             return False
@@ -970,6 +1170,7 @@ def run_gui():
                 capture_frames=False,
                 step_cb=update_ui_tick,
                 status_cb=lambda msg: status_var.set(msg),
+                camera_cfg=state["cam_cfg"],
             )
             status_var.set("自动 4 格分拣演示完成！")
         except _DemoCancelled:
@@ -1006,15 +1207,15 @@ def run_gui():
         status_var.set("场景与 4 个工件已重置")
 
     row_btn1 = tk.Frame(btn_card, bg="#11161f")
-    row_btn1.pack(fill="x", pady=(0, 5))
+    row_btn1.pack(fill="x", pady=(0, 3))
     demo_btn = tk.Button(
         row_btn1, text="▶ 自动演示 4 格分拣", command=on_run_demo,
-        bg="#10b981", fg="#052e16", activebackground="#34d399", font=font_bold, relief="flat", pady=6
+        bg="#10b981", fg="#052e16", activebackground="#34d399", font=font_bold, relief="flat", pady=5
     )
     demo_btn.pack(side="left", fill="x", expand=True, padx=(0, 6))
     stop_btn = tk.Button(
         row_btn1, text="⏹ 停止", command=on_stop_demo, state="disabled",
-        bg="#ef4444", fg="#ffffff", disabledforeground="#94a3b8", font=font_bold, relief="flat", width=8, pady=6
+        bg="#ef4444", fg="#ffffff", disabledforeground="#94a3b8", font=font_bold, relief="flat", width=8, pady=5
     )
     stop_btn.pack(side="right")
 
@@ -1022,40 +1223,255 @@ def run_gui():
     row_btn2.pack(fill="x")
     fold_btn = tk.Button(
         row_btn2, text="折叠位(!RESET)", command=lambda: on_go_pose(REST_JOINTS, "已切换：折叠位 (!RESET: 0,-73,180,0,0,0)"),
-        bg="#1e293b", fg="#e2e8f0", font=font_norm, relief="flat", pady=5
+        bg="#1e293b", fg="#e2e8f0", font=font_norm, relief="flat", pady=4
     )
     fold_btn.pack(side="left", fill="x", expand=True, padx=(0, 3))
     home_btn = tk.Button(
         row_btn2, text="L形零位(!HOME)", command=lambda: on_go_pose(HOME_JOINTS, "已切换：L形零位 (!HOME: 0,0,90,0,0,0)"),
-        bg="#1e293b", fg="#e2e8f0", font=font_norm, relief="flat", pady=5
+        bg="#1e293b", fg="#e2e8f0", font=font_norm, relief="flat", pady=4
     )
     home_btn.pack(side="left", fill="x", expand=True, padx=3)
     standby_btn = tk.Button(
         row_btn2, text="待机位", command=lambda: on_go_pose(STANDBY_JOINTS, "已切换：待机位"),
-        bg="#1e293b", fg="#e2e8f0", font=font_norm, relief="flat", pady=5
+        bg="#1e293b", fg="#e2e8f0", font=font_norm, relief="flat", pady=4
     )
     standby_btn.pack(side="left", fill="x", expand=True, padx=3)
     reset_btn = tk.Button(
         row_btn2, text="重置场景", command=on_reset_scene,
-        bg="#1e293b", fg="#e2e8f0", font=font_norm, relief="flat", pady=5
+        bg="#1e293b", fg="#e2e8f0", font=font_norm, relief="flat", pady=4
     )
     reset_btn.pack(side="left", fill="x", expand=True, padx=(3, 0))
 
-    # ---- 500mm 俯拍摄像头实时预览小窗 ----
-    cam_card = tk.Frame(root, bg="#18202c", highlightbackground="#283548", highlightthickness=1, padx=10, pady=8)
-    cam_card.pack(fill="both", expand=True, padx=12, pady=(6, 10))
+    # ---- 虚拟俯拍摄像头：视角预览 + 位姿控制 ----
+    cam_card = tk.Frame(root, bg="#18202c", highlightbackground="#283548", highlightthickness=1, padx=8, pady=4)
+    cam_card.pack(fill="both", expand=True, padx=10, pady=(3, 6))
     cam_head = tk.Frame(cam_card, bg="#18202c")
-    cam_head.pack(fill="x", pady=(0, 4))
-    tk.Label(cam_head, text="500mm 虚拟俯拍摄像头视角", bg="#18202c", fg="#94a3b8", font=font_bold).pack(side="left")
-    preview_var = tk.BooleanVar(value=True)
+    cam_head.pack(fill="x", pady=(0, 2))
+    tk.Label(cam_head, text="虚拟俯拍摄像头 · 可拖动", bg="#18202c", fg="#94a3b8", font=font_bold).pack(side="left")
     tk.Checkbutton(
         cam_head, text="实时刷新", variable=preview_var,
         bg="#18202c", fg="#cbd5e1", selectcolor="#0f172a", activebackground="#18202c", font=font_norm
     ).pack(side="right")
 
-    cam_lbl = tk.Label(cam_card, bg="#0b0e14")
-    cam_lbl.pack(expand=True)
+    # 预览画布：固定 4:3 等比缩放居中显示，不再被窗口裁切
+    canvas = tk.Canvas(cam_card, bg="#0b0e14", height=158, highlightthickness=0, bd=0)
+    canvas.pack(fill="both", expand=True, pady=(2, 3))
+
+    def _schedule_camera_save():
+        if state["cam_save_job"] is not None:
+            try:
+                root.after_cancel(state["cam_save_job"])
+            except Exception:
+                pass
+        def _do():
+            state["cam_save_job"] = None
+            try:
+                save_camera_config(state["cam_cfg"])
+            except Exception:
+                pass
+        state["cam_save_job"] = root.after(450, _do)
+
+    def update_overhead_preview(force=False):
+        if state["closed"] or not preview_var.get():
+            return
+        now = time.perf_counter()
+        if not force and (now - state["last_cam_t"] < 0.2):
+            return
+        state["last_cam_t"] = now
+        try:
+            fr = camera_frame(state["cam_cfg"])
+            pil_img = sim.render_camera(
+                fr["pos"], fr["target"], up=fr["up"], width=300, height=225, fov=fr["fov"]
+            )
+            cw, ch = canvas.winfo_width(), canvas.winfo_height()
+            if cw < 20 or ch < 20:
+                cw, ch = 304, 228
+            scale = min(cw / 300.0, ch / 225.0)
+            nw, nh = max(1, int(300 * scale)), max(1, int(225 * scale))
+            if (nw, nh) != (300, 225):
+                pil_img = pil_img.resize((nw, nh), Image.BILINEAR)
+            photo = ImageTk.PhotoImage(pil_img)
+            state["photo"] = photo
+            canvas.delete("all")
+            cx, cy = cw // 2, ch // 2
+            canvas.create_image(cx, cy, image=photo, anchor="center")
+            state["preview_rect"] = (cx - nw // 2, cy - nh // 2, nw, nh)
+        except Exception:
+            pass
+
+    # 摄像头数值输入框（两行三列，紧凑排列；也可直接在预览画布上拖动）
+    cam_vars = {k: tk.StringVar(value=f"{state['cam_cfg'][k]:.1f}") for k in CAMERA_DEFAULT}
+    cam_steps = {"x_mm": 5.0, "y_mm": 5.0, "z_mm": 10.0, "tilt_deg": 1.0, "yaw_deg": 5.0, "fov_deg": 1.0}
+
+    def set_camera_state(cfg, save=False):
+        cfg = normalize_camera(cfg)
+        state["cam_cfg"] = cfg
+        for k in CAMERA_DEFAULT:
+            cam_vars[k].set(f"{cfg[k]:.1f}")
+        sim.update_camera_marker(cfg)
+        update_overhead_preview(force=True)
+        if save:
+            if state["cam_save_job"] is not None:
+                try:
+                    root.after_cancel(state["cam_save_job"])
+                except Exception:
+                    pass
+                state["cam_save_job"] = None
+            try:
+                save_camera_config(cfg)
+            except Exception:
+                pass
+        else:
+            _schedule_camera_save()
+
+    def on_cam_spin_commit(*_):
+        try:
+            vals = {k: float(cam_vars[k].get()) for k in CAMERA_DEFAULT}
+        except Exception:
+            for k in CAMERA_DEFAULT:
+                cam_vars[k].set(f"{state['cam_cfg'][k]:.1f}")
+            return
+        cfg = normalize_camera(vals)
+        cur = state["cam_cfg"]
+        if all(abs(cfg[k] - cur[k]) < 1e-9 for k in CAMERA_DEFAULT):
+            for k in CAMERA_DEFAULT:
+                cam_vars[k].set(f"{cfg[k]:.1f}")
+            return
+        set_camera_state(cfg, save=True)
+        status_var.set(
+            f"摄像头位姿已更新: ({cfg['x_mm']:.0f}, {cfg['y_mm']:.0f}, {cfg['z_mm']:.0f}) mm"
+            f" 倾角 {cfg['tilt_deg']:.1f}° 偏航 {cfg['yaw_deg']:.1f}° FOV {cfg['fov_deg']:.0f}°"
+        )
+
+    cam_grid = tk.Frame(cam_card, bg="#18202c")
+    cam_grid.pack(fill="x", pady=(0, 1))
+    for c in range(3):
+        cam_grid.grid_columnconfigure(c, weight=1, uniform="camcol")
+    for idx, k in enumerate(("x_mm", "y_mm", "z_mm", "tilt_deg", "yaw_deg", "fov_deg")):
+        r, c = divmod(idx, 3)
+        cell = tk.Frame(cam_grid, bg="#18202c")
+        cell.grid(row=r, column=c, sticky="ew", padx=1, pady=1)
+        label_text = {
+            "x_mm": "X mm", "y_mm": "Y mm", "z_mm": "Z mm",
+            "tilt_deg": "倾角 °", "yaw_deg": "偏航 °", "fov_deg": "FOV °",
+        }[k]
+        tk.Label(cell, text=label_text, bg="#18202c", fg="#94a3b8", font=font_small, width=5, anchor="w").pack(side="left")
+        lo, hi = CAMERA_LIMITS[k]
+        sb = tk.Spinbox(
+            cell, from_=lo, to=hi, increment=cam_steps[k],
+            textvariable=cam_vars[k], width=6, font=font_mono_s,
+            bg="#0f172a", fg="#e2e8f0", buttonbackground="#1e293b",
+            relief="flat", highlightthickness=0, insertbackground="#e2e8f0",
+            justify="right", command=on_cam_spin_commit,
+        )
+        sb.pack(side="right", padx=(1, 2))
+        sb.bind("<Return>", on_cam_spin_commit)
+        sb.bind("<KP_Enter>", on_cam_spin_commit)
+        sb.bind("<FocusOut>", on_cam_spin_commit)
+
+    tk.Label(
+        cam_card,
+        text="预览内：左键拖动转视角 · 右键拖动平移 · 滚轮升降 ｜ 数值框可直接输入回车生效",
+        bg="#18202c", fg="#64748b", font=font_small, anchor="w",
+    ).pack(fill="x")
+
+    def apply_preset(name):
+        cfg = dict(CAMERA_PRESETS[name])
+        set_camera_state(cfg, save=True)
+        status_var.set(
+            "摄像头已恢复：" + ("默认 500mm 正俯拍" if name == "default" else "全景（含四格料格）")
+        )
+
+    cam_btn_row = tk.Frame(cam_card, bg="#18202c")
+    cam_btn_row.pack(fill="x", pady=(2, 0))
+    tk.Button(
+        cam_btn_row, text="默认 500mm 俯拍", command=lambda: apply_preset("default"),
+        bg="#1e293b", fg="#e2e8f0", font=font_small, relief="flat", pady=3,
+    ).pack(side="left", fill="x", expand=True, padx=(0, 3))
+    tk.Button(
+        cam_btn_row, text="全景（含四格）", command=lambda: apply_preset("full"),
+        bg="#1e293b", fg="#e2e8f0", font=font_small, relief="flat", pady=3,
+    ).pack(side="left", fill="x", expand=True, padx=(3, 0))
+
+    # ---- 预览画布上的鼠标拖动交互 ----
+    drag = {"mode": None, "x": 0, "y": 0}
+
+    def _canvas_world_per_px():
+        fr = camera_frame(state["cam_cfg"])
+        rect = state.get("preview_rect") or (0, 0, 300, 225)
+        disp_h = max(1, rect[3])
+        z = fr["cfg"]["z_mm"] / 1000.0
+        return 2.0 * z * math.tan(math.radians(fr["fov"]) / 2.0) / disp_h, fr
+
+    def on_cam_press(event, mode):
+        drag["mode"] = mode
+        drag["x"], drag["y"] = event.x, event.y
+        try:
+            canvas.config(cursor="fleur")
+        except Exception:
+            pass
+
+    def on_cam_drag(event):
+        mode = drag["mode"]
+        if not mode:
+            return
+        dx, dy = event.x - drag["x"], event.y - drag["y"]
+        drag["x"], drag["y"] = event.x, event.y
+        cfg = dict(state["cam_cfg"])
+        if mode == "orbit":
+            cfg["yaw_deg"] = cfg["yaw_deg"] + dx * 0.35
+            cfg["tilt_deg"] = cfg["tilt_deg"] + dy * 0.25
+            set_camera_state(cfg, save=False)
+        elif mode == "pan":
+            wpp, fr = _canvas_world_per_px()
+            # 拖拽方向与画面内容移动方向一致：沿画面上/下(up)与右(right)反推相机平移
+            for i, key in ((0, "x_mm"), (1, "y_mm")):
+                delta_m = fr["up"][i] * dy * wpp - fr["right"][i] * dx * wpp
+                cfg[key] = cfg[key] + delta_m * 1000.0
+            set_camera_state(cfg, save=False)
+
+    def on_cam_release(_event=None):
+        if drag["mode"]:
+            drag["mode"] = None
+            try:
+                canvas.config(cursor="crosshair")
+            except Exception:
+                pass
+            set_camera_state(state["cam_cfg"], save=True)
+
+    def on_cam_wheel(event):
+        step = getattr(event, "delta", 0)
+        if step == 0:
+            return "break"
+        factor = 0.92 if step > 0 else 1.0 / 0.92
+        cfg = dict(state["cam_cfg"])
+        cfg["z_mm"] = cfg["z_mm"] * factor
+        set_camera_state(cfg, save=False)
+        _schedule_camera_save()
+        return "break"
+
+    last_size = {"w": 0, "h": 0}
+
+    def on_canvas_configure(event):
+        if (event.width, event.height) != (last_size["w"], last_size["h"]):
+            last_size["w"], last_size["h"] = event.width, event.height
+            update_overhead_preview(force=True)
+
+    canvas.config(cursor="crosshair")
+    canvas.bind("<ButtonPress-1>", lambda e: on_cam_press(e, "orbit"))
+    canvas.bind("<B1-Motion>", on_cam_drag)
+    canvas.bind("<ButtonRelease-1>", on_cam_release)
+    canvas.bind("<ButtonPress-3>", lambda e: on_cam_press(e, "pan"))
+    canvas.bind("<B3-Motion>", on_cam_drag)
+    canvas.bind("<ButtonRelease-3>", on_cam_release)
+    canvas.bind("<MouseWheel>", on_cam_wheel)
+    canvas.bind("<Configure>", on_canvas_configure)
+
+    # 初始渲染 + 窗口一体化并排布局
+    root.update_idletasks()
     update_overhead_preview(force=True)
+    _arrange_windows(root)
+    root.after(120, lambda: update_overhead_preview(force=True))
 
     smoke_sec = float(os.environ.get("SIM_SMOKE_SEC", "0") or 0)
     t_start = time.perf_counter()
@@ -1103,6 +1519,10 @@ def run_gui():
         pass
     finally:
         try:
+            save_camera_config(state["cam_cfg"])
+        except Exception:
+            pass
+        try:
             root.destroy()
         except Exception:
             pass
@@ -1113,12 +1533,54 @@ def run_gui():
 def main():
     parser = argparse.ArgumentParser(description="木子晓汶一代 (switchpi-dummy) 6轴机械臂 3D 物理仿真")
     parser.add_argument("--headless", action="store_true", help="无头运行验收并生成 preview_muzi_v1.png")
+    parser.add_argument(
+        "--gpu-reset", "--select-gpu", dest="gpu_reset", action="store_true",
+        help="重新弹出渲染显卡选择（仅打包后的 exe 生效）",
+    )
     args = parser.parse_args()
 
-    if args.headless:
-        run_headless()
-    else:
-        run_gui()
+    if not args.headless and (is_frozen() or os.environ.get("MUZISIM_FORCE_GPU") == "1"):
+        try:
+            _gpu_cfg, relaunched = ensure_gpu_preference(force_reset=args.gpu_reset)
+            if relaunched:
+                return
+        except Exception as exc:
+            import traceback
+
+            tb = traceback.format_exc()
+            print(f"[GPU] 显卡选择/首选项写入失败(继续使用默认): {exc}\n{tb}", flush=True)
+            try:
+                with open(os.path.join(app_dir(), "gpu_error.log"), "w", encoding="utf-8") as f:
+                    f.write(tb)
+            except Exception:
+                pass
+
+    try:
+        if args.headless:
+            run_headless()
+        else:
+            run_gui()
+    except Exception:
+        import traceback
+
+        tb = traceback.format_exc()
+        try:
+            with open(os.path.join(app_dir(), "error.log"), "w", encoding="utf-8") as f:
+                f.write(tb)
+        except Exception:
+            pass
+        print(tb, flush=True)
+        if not args.headless and not os.environ.get("SIM_SMOKE_SEC") and os.environ.get("MUZISIM_NO_MSGBOX") != "1":
+            try:
+                from tkinter import Tk, messagebox
+
+                _r = Tk()
+                _r.withdraw()
+                messagebox.showerror("木子仿真启动失败", tb[-1200:])
+                _r.destroy()
+            except Exception:
+                pass
+        raise
 
 
 if __name__ == "__main__":
