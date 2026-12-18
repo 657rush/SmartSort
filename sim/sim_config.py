@@ -9,9 +9,11 @@
   - 首次运行的渲染显卡选择（写入 HKCU 图形首选项并按需重启自身）
 """
 
+import hashlib
 import json
 import math
 import os
+import shutil
 import subprocess
 import sys
 
@@ -31,12 +33,117 @@ def app_dir():
     return os.path.dirname(os.path.abspath(__file__))
 
 
-def resource_path(*parts):
-    """只读资源目录: 冻结后是 PyInstaller 解包目录, 开发时是 sim 目录。"""
+_RESOURCE_TREES = ("model_a_dummy", "assets")
+_STAGED_ROOT = None
+
+
+def _is_ascii_path(path):
+    try:
+        path.encode("ascii")
+        return True
+    except UnicodeEncodeError:
+        return False
+
+
+def _source_resource_root():
     base = getattr(sys, "_MEIPASS", None)
     if not base:
         base = os.path.dirname(os.path.abspath(__file__))
-    return os.path.join(base, *parts)
+    return base
+
+
+def _pick_ascii_cache_root():
+    """选一个纯 ASCII、可写的缓存目录（避免中文 Windows 用户名/桌面路径）。"""
+    candidates = []
+    local_app = os.environ.get("LOCALAPPDATA")
+    if local_app:
+        candidates.append(os.path.join(local_app, APP_NAME, "runtime"))
+    public_dir = os.environ.get("PUBLIC") or r"C:\Users\Public"
+    candidates.append(os.path.join(public_dir, APP_NAME, "runtime"))
+    candidates.append(os.path.join(r"C:\ProgramData", APP_NAME, "runtime"))
+    for cand in candidates:
+        if not _is_ascii_path(cand):
+            continue
+        try:
+            os.makedirs(cand, exist_ok=True)
+            probe = os.path.join(cand, ".write_test")
+            with open(probe, "w", encoding="utf-8") as f:
+                f.write("ok")
+            os.remove(probe)
+            return cand
+        except Exception:
+            continue
+    return None
+
+
+def _tree_signature(base):
+    entries = []
+    for name in _RESOURCE_TREES:
+        src = os.path.join(base, name)
+        if not os.path.isdir(src):
+            continue
+        for dirpath, _, files in os.walk(src):
+            for fn in sorted(files):
+                fp = os.path.join(dirpath, fn)
+                try:
+                    st = os.stat(fp)
+                    entries.append(f"{os.path.relpath(fp, base)}|{st.st_size}|{int(st.st_mtime)}")
+                except OSError:
+                    pass
+    return hashlib.md5("\n".join(entries).encode("utf-8")).hexdigest()
+
+
+def _stage_resources_to_ascii(base):
+    """PyBullet 的 C++ 加载器不支持 Windows 中文路径：把模型/地面缓存到纯 ASCII 目录。"""
+    dst_root = _pick_ascii_cache_root()
+    if not dst_root:
+        return base
+    sig = _tree_signature(base)
+    marker = os.path.join(dst_root, "stage.sig")
+    try:
+        with open(marker, "r", encoding="utf-8") as f:
+            old_sig = f.read().strip()
+    except Exception:
+        old_sig = ""
+    need_copy = old_sig != sig
+    if not need_copy:
+        for name in _RESOURCE_TREES:
+            if os.path.isdir(os.path.join(base, name)) and not os.path.isdir(os.path.join(dst_root, name)):
+                need_copy = True
+                break
+    if need_copy:
+        try:
+            for name in _RESOURCE_TREES:
+                src = os.path.join(base, name)
+                dst = os.path.join(dst_root, name)
+                if os.path.isdir(src):
+                    if os.path.isdir(dst):
+                        shutil.rmtree(dst, ignore_errors=True)
+                    shutil.copytree(src, dst)
+            with open(marker, "w", encoding="utf-8") as f:
+                f.write(sig)
+        except Exception:
+            return base
+    return dst_root
+
+
+def _resource_root():
+    global _STAGED_ROOT
+    base = _source_resource_root()
+    # 非 ASCII 路径或过长路径（Windows MAX_PATH 限制）统一走 ASCII 缓存
+    if os.name == "nt" and (not _is_ascii_path(base) or len(base) > 180):
+        if _STAGED_ROOT is None:
+            _STAGED_ROOT = _stage_resources_to_ascii(base)
+        return _STAGED_ROOT
+    return base
+
+
+def resource_path(*parts):
+    """只读资源目录: 冻结后是 PyInstaller 解包目录, 开发时是 sim 目录。
+
+    若资源位于中文路径下（PyBullet 无法直接加载），会自动转用 ASCII 缓存目录。
+    """
+    return os.path.join(_resource_root(), *parts)
 
 
 def config_dir():
