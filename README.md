@@ -76,7 +76,7 @@ python sim\build_model_a_urdf.py
 
 ### 新版图形界面与摄像头
 
-- 左侧 Tk 控制台与右侧 PyBullet 3D 视口已绑定为同一窗口组，Alt-Tab / 最小化会一起切回；地面模型使用 `sim/assets/` 内置资源，不再依赖 `pybullet_data`。
+- **真正的单窗口界面**：左侧 Tk 控制台与右侧 3D 视口都在同一个窗口里，任务栏/Alt-Tab 只有一个窗口。PyBullet 的 GLFW 窗口被隐藏并只作为后台硬件 OpenGL 离屏渲染器，3D 画面通过 Tk 画布显示；3D 视口支持鼠标左键旋转、右键平移、滚轮缩放、双击复位。地面模型使用 `sim/assets/` 内置资源，不再依赖 `pybullet_data`。
 - 虚拟俯拍摄像头可在预览图上左键拖动旋转、右键拖动平移、滚轮升降，或用数值框直接设置位置 X/Y/Z (mm)、倾角、偏航与 FOV；3D 视口用青色球体和视锥线框显示摄像头位姿。位姿自动保存到 `sim/config/camera.json`，下次启动自动恢复。
 - `sim/sim_config.py` 负责路径解析、摄像头配置与首次运行的渲染显卡选择（写入 Windows 按程序图形首选项，后续自动沿用；`--gpu-reset` 可重新选择）。
 - 若程序放在中文路径（如桌面）下运行，PyBullet 无法直接加载中文路径资源，`sim_config.py` 会自动把模型/地面缓存到 `%LOCALAPPDATA%\MuziSim\runtime` 的纯英文路径后再加载。

@@ -170,6 +170,9 @@ class MuziDummySim:
         p.setPhysicsEngineParameter(numSolverIterations=100)
 
         if gui:
+            # 立即隐藏 PyBullet 自带的 GLFW 窗口：它只作为后台硬件 OpenGL 离屏渲染器，
+            # 真正给用户看的 3D 画面由 Tk 单窗口右侧画布显示（任务栏/Alt-Tab 只有一个窗口）
+            _hide_pybullet_window()
             # 关闭 PyBullet 自带 Gwen UI（其在高 DPI 下裁字且不支持中文），改由高分中文 Tkinter 控制台接管
             p.configureDebugVisualizer(p.COV_ENABLE_GUI, 0)
             p.configureDebugVisualizer(p.COV_ENABLE_RGB_BUFFER_PREVIEW, 0)
@@ -292,12 +295,37 @@ class MuziDummySim:
         for i in range(4):
             segs.append((corners[i], corners[(i + 1) % 4]))
 
-        color = [0.25, 0.85, 1.0]
+        # 用极细的实体圆柱绘制视锥线框：getCameraImage 离屏取帧不会绘制 addUserDebugLine 的调试线，
+        # 只有真正的几何体才会出现在 Tk 画布的 3D 视口里。
+        for old_id in self.cam_line_ids:
+            try:
+                p.removeBody(old_id)
+            except Exception:
+                pass
         ids = []
-        for i, (a, b) in enumerate(segs):
-            old_id = self.cam_line_ids[i] if i < len(self.cam_line_ids) else -1
-            lid = p.addUserDebugLine(a, b, lineColorRGB=color, lineWidth=1.4, replaceItemUniqueId=old_id)
-            ids.append(lid)
+        for a, b in segs:
+            vx, vy, vz = b[0] - a[0], b[1] - a[1], b[2] - a[2]
+            length = math.sqrt(vx * vx + vy * vy + vz * vz)
+            if length < 1e-5:
+                continue
+            nx, ny, nz = vx / length, vy / length, vz / length
+            w = 1.0 + nz
+            if w < 1e-6:
+                quat = [1.0, 0.0, 0.0, 0.0]  # 180° 绕 X 轴，使 Z 轴指向 -Z
+            else:
+                inv = 1.0 / math.sqrt(w * w + nx * nx + ny * ny)
+                quat = [-ny * inv, nx * inv, 0.0, w * inv]
+            vis = p.createVisualShape(
+                p.GEOM_CYLINDER, radius=0.0010, length=length, rgbaColor=[0.2, 0.85, 1.0, 0.9],
+            )
+            body = p.createMultiBody(
+                baseMass=0.0,
+                baseCollisionShapeIndex=-1,
+                baseVisualShapeIndex=vis,
+                basePosition=[(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5, (a[2] + b[2]) * 0.5],
+                baseOrientation=quat,
+            )
+            ids.append(body)
         self.cam_line_ids = ids
 
     def _load_robot(self):
@@ -767,21 +795,7 @@ def run_headless():
     p.disconnect()
 
 
-# ======================== Windows: 窗口一体化 ========================
-
-def _get_root_hwnd(root):
-    import ctypes
-
-    user32 = ctypes.windll.user32
-    try:
-        root.update_idletasks()
-        h = user32.GetAncestor(root.winfo_id(), 2)  # GA_ROOT
-        if h:
-            return int(h)
-    except Exception:
-        pass
-    return int(root.winfo_id())
-
+# ======================== Windows: 单窗口后台渲染 ========================
 
 def _find_pybullet_hwnd(pid, exclude_hwnd=0):
     import ctypes
@@ -816,79 +830,48 @@ def _find_pybullet_hwnd(pid, exclude_hwnd=0):
     return found[0][0] if found else 0
 
 
-def _arrange_windows(root):
-    """把 PyBullet 的 OpenGL 窗口收编为 Tk 主窗口的附属窗口并左右并排。
+def _hide_pybullet_window(timeout=3.0):
+    """隐藏 PyBullet 自带的 GLFW 顶层窗口，只把它当作后台硬件 OpenGL 渲染器。
 
-    - SetWindowLongPtr(GWLP_HWNDPARENT, Tk 顶层 hwnd): 任务栏只保留一个入口,
-      Alt+Tab 作为一个窗口组, 最小化/恢复/切出切回都跟着 Tk 主窗口一起回来。
-    - MoveWindow: 3D 窗口固定摆在控制台右侧并填满剩余屏幕区域。
+    这样任务栏和 Alt-Tab 里只有 Tk 主窗口一个窗口；3D 画面由 Tk 右侧画布通过
+    getCameraImage(ER_BULLET_HARDWARE_OPENGL) 离屏取帧显示，鼠标旋转/缩放/平移
+    也由 Tk 画布自己处理，不再依赖第二个原生窗口。
     """
     if sys.platform != "win32":
-        return
+        return 0
     import ctypes
 
     user32 = ctypes.windll.user32
+    user32.GetWindowLongPtrW.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    user32.GetWindowLongPtrW.restype = ctypes.c_void_p
+    user32.SetWindowLongPtrW.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p]
+    user32.SetWindowLongPtrW.restype = ctypes.c_void_p
+    user32.ShowWindow.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    user32.ShowWindow.restype = ctypes.c_bool
+
+    GWL_EXSTYLE = -20
+    WS_EX_TOOLWINDOW = 0x00000080
+    WS_EX_APPWINDOW = 0x00040000
+
+    deadline = time.perf_counter() + timeout
+    hwnd = 0
+    while time.perf_counter() < deadline:
+        hwnd = _find_pybullet_hwnd(os.getpid(), 0)
+        if hwnd:
+            break
+        time.sleep(0.03)
+    if not hwnd:
+        print("[GUI] 未找到 PyBullet 渲染窗口，3D 视口可能空白", flush=True)
+        return 0
     try:
-        root.update_idletasks()
-        hwnd_tk = _get_root_hwnd(root)
-        hwnd_gl = _find_pybullet_hwnd(os.getpid(), hwnd_tk)
-        if not hwnd_gl:
-            print("[GUI] 未找到 PyBullet 窗口句柄，跳过窗口一体化", flush=True)
-            return
-
-        GWLP_HWNDPARENT = -8
-        user32.SetWindowLongPtrW.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p]
-        user32.SetWindowLongPtrW.restype = ctypes.c_void_p
-        user32.SetWindowLongPtrW(ctypes.c_void_p(hwnd_gl), GWLP_HWNDPARENT, ctypes.c_void_p(hwnd_tk))
-
-        user32.SetWindowPos.argtypes = [
-            ctypes.c_void_p, ctypes.c_void_p,
-            ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_uint,
-        ]
-        user32.SetWindowPos.restype = ctypes.c_bool
-        # 刷新窗口框/任务栏标记（不改位置大小和层级）
-        user32.SetWindowPos(
-            ctypes.c_void_p(hwnd_gl), None, 0, 0, 0, 0,
-            0x0001 | 0x0002 | 0x0004 | 0x0020,
-        )
-
-        sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
-        # 用系统工作区（排除任务栏）做布局边界
-        from ctypes import wintypes
-        rect = wintypes.RECT()
-        user32.SystemParametersInfoW.argtypes = [ctypes.c_uint, ctypes.c_uint, ctypes.c_void_p, ctypes.c_uint]
-        user32.SystemParametersInfoW(48, 0, ctypes.byref(rect), 0)  # SPI_GETWORKAREA
-        work_w = (rect.right - rect.left) or sw
-        work_h = (rect.bottom - rect.top) or sh
-        work_top = rect.top
-
-        req_w, req_h = root.winfo_reqwidth(), root.winfo_reqheight()
-        win_w = max(560, req_w)
-        win_h = min(max(req_h, 820), work_h - 44)  # 留出标题栏和边距
-        x_tk, y_tk = max(4, rect.left + 6), work_top + 4
-        root.geometry(f"{win_w}x{win_h}+{x_tk}+{y_tk}")
-
-        gx = x_tk + win_w + 10
-        gy = work_top + 30
-        gw = max(640, rect.right - gx - 8)
-        gh = max(480, rect.bottom - gy - 8)
-        print(
-            f"[GUI] 布局: req={req_w}x{req_h} 工作区={work_w}x{work_h} "
-            f"Tk={win_w}x{win_h}@{x_tk},{y_tk} 3D={gw}x{gh}@{gx},{gy}",
-            flush=True,
-        )
-        user32.MoveWindow.argtypes = [
-            ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_bool,
-        ]
-        user32.MoveWindow.restype = ctypes.c_bool
-        user32.MoveWindow(ctypes.c_void_p(hwnd_gl), gx, gy, gw, gh, True)
-        print(
-            f"[GUI] 窗口已一体化: Tk=0x{hwnd_tk:X} 3D(owner)=0x{hwnd_gl:X} "
-            f"| Tk {win_w}x{win_h} @({x_tk},{y_tk}) | 3D {gw}x{gh} @({gx},{gy})",
-            flush=True,
-        )
+        ex = int(user32.GetWindowLongPtrW(hwnd, GWL_EXSTYLE) or 0)
+        ex = (ex & ~WS_EX_APPWINDOW) | WS_EX_TOOLWINDOW
+        user32.SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex)
+        user32.ShowWindow(hwnd, 0)  # SW_HIDE：不进任务栏、不进 Alt-Tab
+        print(f"[GUI] PyBullet 后台渲染器已就绪并隐藏: 0x{hwnd:X}", flush=True)
     except Exception as exc:
-        print(f"[GUI] 窗口一体化失败(不影响运行): {exc}", flush=True)
+        print(f"[GUI] 隐藏 PyBullet 窗口失败(不影响 3D 渲染): {exc}", flush=True)
+    return hwnd
 
 
 # ======================== GUI ========================
@@ -911,8 +894,22 @@ def run_gui():
     root = tk.Tk()
     root.title("木子晓汶一代 机械臂仿真控制台")
     root.configure(bg="#11161f")
-    root.geometry("500x930+10+8")
-    root.minsize(480, 820)
+    try:
+        from ctypes import wintypes
+
+        _rect = wintypes.RECT()
+        _u32 = ctypes.windll.user32
+        _u32.SystemParametersInfoW.argtypes = [ctypes.c_uint, ctypes.c_uint, ctypes.c_void_p, ctypes.c_uint]
+        _u32.SystemParametersInfoW(48, 0, ctypes.byref(_rect), 0)  # SPI_GETWORKAREA
+        _work_w = (_rect.right - _rect.left) or root.winfo_screenwidth()
+        _work_h = (_rect.bottom - _rect.top) or root.winfo_screenheight()
+        _win_w = max(1100, min(_work_w - 12, 1780))
+        _win_h = max(700, min(_work_h - 44, 980))
+        root.geometry(f"{_win_w}x{_win_h}+{max(4, _rect.left + 6)}+{_rect.top + 4}")
+        print(f"[GUI] 主窗口布局: 工作区={_work_w}x{_work_h} 窗口={_win_w}x{_win_h}", flush=True)
+    except Exception:
+        root.geometry("1600x900+10+8")
+    root.minsize(1100, 700)
 
     font_title = ("Microsoft YaHei UI", 11, "bold")
     font_norm = ("Microsoft YaHei UI", 9)
@@ -930,6 +927,17 @@ def run_gui():
         "cam_cfg": dict(camera_cfg),
         "cam_save_job": None,
         "preview_rect": (0, 0, 300, 225),
+        # 右侧 3D 视口：由隐藏的 PyBullet OpenGL 上下文硬件离屏取帧，画在同一 Tk 窗口里
+        "view": {
+            "yaw": 48.0, "pitch": -28.0, "dist": 0.62,
+            "target": [0.11, 0.0, 0.14],
+        },
+        "view_drag": None,
+        "view_photo": None,
+        "view_item": None,
+        "view_size": (0, 0),
+        "view_dirty": True,
+        "last_view_t": 0.0,
     }
 
     def on_close():
@@ -938,8 +946,27 @@ def run_gui():
 
     root.protocol("WM_DELETE_WINDOW", on_close)
 
+    # ---- 单窗口双栏布局：左侧 Tk 控制台，右侧同一窗口内的 3D 画布视口 ----
+    left_panel = tk.Frame(root, bg="#11161f", width=566)
+    left_panel.pack(side="left", fill="y")
+    left_panel.pack_propagate(False)
+
+    right_panel = tk.Frame(root, bg="#0b0e14")
+    right_panel.pack(side="left", fill="both", expand=True, padx=(0, 6), pady=6)
+    right_head = tk.Frame(right_panel, bg="#11161f")
+    right_head.pack(fill="x")
+    tk.Label(
+        right_head, text="3D 视口 · 左键旋转 / 右键平移 / 滚轮缩放 / 双击复位", bg="#11161f", fg="#94a3b8",
+        font=("Microsoft YaHei UI", 9, "bold"),
+    ).pack(side="left", padx=10, pady=4)
+    view_canvas = tk.Canvas(
+        right_panel, bg="#0b0e14", highlightbackground="#283548", highlightthickness=1, bd=0,
+        cursor="fleur",
+    )
+    view_canvas.pack(fill="both", expand=True, pady=(4, 0))
+
     # ---- 顶部状态与实时末端坐标 ----
-    top_card = tk.Frame(root, bg="#18202c", highlightbackground="#283548", highlightthickness=1, padx=10, pady=4)
+    top_card = tk.Frame(left_panel, bg="#18202c", highlightbackground="#283548", highlightthickness=1, padx=10, pady=4)
     top_card.pack(fill="x", padx=10, pady=(4, 2))
 
     tk.Label(
@@ -952,7 +979,7 @@ def run_gui():
     tk.Label(top_card, textvariable=tcp_var, bg="#18202c", fg="#94a3b8", font=font_mono).pack(anchor="w")
 
     # ---- 控制模式切换 ----
-    mode_card = tk.Frame(root, bg="#18202c", highlightbackground="#283548", highlightthickness=1, padx=10, pady=2)
+    mode_card = tk.Frame(left_panel, bg="#18202c", highlightbackground="#283548", highlightthickness=1, padx=10, pady=2)
     mode_card.pack(fill="x", padx=10, pady=2)
 
     mode_var = tk.StringVar(value="joint")
@@ -987,7 +1014,7 @@ def run_gui():
         ).pack(side="left", padx=8)
 
     # ---- 6 关节中文滑块区 (与真机固件角度 1:1 对齐) ----
-    joint_card = tk.Frame(root, bg="#18202c", highlightbackground="#283548", highlightthickness=1, padx=10, pady=3)
+    joint_card = tk.Frame(left_panel, bg="#18202c", highlightbackground="#283548", highlightthickness=1, padx=10, pady=3)
     joint_card.pack(fill="x", padx=10, pady=2)
     tk.Label(
         joint_card, text="关节角控制 (真机固件度，J3: 90°=L形 / 180°=折叠)", bg="#18202c", fg="#94a3b8", font=font_bold
@@ -1068,7 +1095,7 @@ def run_gui():
     ).pack(fill="x")
 
     # ---- 末端 XYZ 逆解滑块区 (mm) ----
-    ik_card = tk.Frame(root, bg="#18202c", highlightbackground="#283548", highlightthickness=1, padx=10, pady=3)
+    ik_card = tk.Frame(left_panel, bg="#18202c", highlightbackground="#283548", highlightthickness=1, padx=10, pady=3)
     ik_card.pack(fill="x", padx=10, pady=2)
     tk.Label(ik_card, text="末端位置逆解控制 (毫米 / 度)", bg="#18202c", fg="#94a3b8", font=font_bold).pack(anchor="w", pady=(0, 1))
 
@@ -1113,7 +1140,7 @@ def run_gui():
         ).pack(side="right", fill="x", expand=True, padx=4)
 
     # ---- 操作按钮区 ----
-    btn_card = tk.Frame(root, bg="#11161f", pady=2)
+    btn_card = tk.Frame(left_panel, bg="#11161f", pady=2)
     btn_card.pack(fill="x", padx=10)
 
     def sync_sliders_from_sim():
@@ -1243,7 +1270,7 @@ def run_gui():
     reset_btn.pack(side="left", fill="x", expand=True, padx=(3, 0))
 
     # ---- 虚拟俯拍摄像头：视角预览 + 位姿控制 ----
-    cam_card = tk.Frame(root, bg="#18202c", highlightbackground="#283548", highlightthickness=1, padx=8, pady=4)
+    cam_card = tk.Frame(left_panel, bg="#18202c", highlightbackground="#283548", highlightthickness=1, padx=8, pady=4)
     cam_card.pack(fill="both", expand=True, padx=10, pady=(3, 6))
     cam_head = tk.Frame(cam_card, bg="#18202c")
     cam_head.pack(fill="x", pady=(0, 2))
@@ -1280,9 +1307,16 @@ def run_gui():
         state["last_cam_t"] = now
         try:
             fr = camera_frame(state["cam_cfg"])
-            pil_img = sim.render_camera(
-                fr["pos"], fr["target"], up=fr["up"], width=300, height=225, fov=fr["fov"]
-            )
+            try:
+                pil_img = sim.render_camera(
+                    fr["pos"], fr["target"], up=fr["up"], width=300, height=225, fov=fr["fov"],
+                    renderer=p.ER_BULLET_HARDWARE_OPENGL,
+                )
+            except Exception:
+                pil_img = sim.render_camera(
+                    fr["pos"], fr["target"], up=fr["up"], width=300, height=225, fov=fr["fov"],
+                    renderer=p.ER_TINY_RENDERER,
+                )
             cw, ch = canvas.winfo_width(), canvas.winfo_height()
             if cw < 20 or ch < 20:
                 cw, ch = 304, 228
@@ -1467,11 +1501,131 @@ def run_gui():
     canvas.bind("<MouseWheel>", on_cam_wheel)
     canvas.bind("<Configure>", on_canvas_configure)
 
-    # 初始渲染 + 窗口一体化并排布局
+    # ================= 3D 视口：同一 Tk 窗口内画布 + 隐藏 PyBullet 硬件离屏渲染 =================
+    VIEW_HOME = {"yaw": 48.0, "pitch": -28.0, "dist": 0.62, "target": [0.11, 0.0, 0.14]}
+
+    def _view_eye_target():
+        v = state["view"]
+        yaw = math.radians(v["yaw"])
+        pitch = math.radians(v["pitch"])
+        d = v["dist"]
+        t = v["target"]
+        eye = [
+            t[0] + d * math.cos(pitch) * math.sin(yaw),
+            t[1] - d * math.cos(pitch) * math.cos(yaw),
+            t[2] - d * math.sin(pitch),
+        ]
+        return eye, list(t)
+
+    def update_3d_view(force=False):
+        if state["closed"]:
+            return
+        cw, ch = view_canvas.winfo_width(), view_canvas.winfo_height()
+        if cw < 40 or ch < 40:
+            return
+        now = time.perf_counter()
+        if not force and not state["view_dirty"] and (now - state["last_view_t"] < 1.0 / 28.0):
+            return
+        state["last_view_t"] = now
+        state["view_dirty"] = False
+        state["view_size"] = (cw, ch)
+        eye, target = _view_eye_target()
+        try:
+            img = sim.render_camera(
+                eye, target, up=(0, 0, 1), width=cw, height=ch, fov=90.0,
+                renderer=p.ER_BULLET_HARDWARE_OPENGL,
+            )
+        except Exception:
+            try:
+                img = sim.render_camera(
+                    eye, target, up=(0, 0, 1), width=cw, height=ch, fov=90.0,
+                    renderer=p.ER_TINY_RENDERER,
+                )
+            except Exception:
+                return
+        try:
+            photo = ImageTk.PhotoImage(img, master=root)
+            state["view_photo"] = photo
+            if state["view_item"] is None:
+                state["view_item"] = view_canvas.create_image(0, 0, anchor="nw", image=photo)
+            else:
+                view_canvas.itemconfig(state["view_item"], image=photo)
+                view_canvas.coords(state["view_item"], 0, 0)
+        except Exception:
+            pass
+
+    def on_view_press(event):
+        kind = "orbit" if getattr(event, "num", 1) == 1 else "pan"
+        state["view_drag"] = (kind, event.x, event.y)
+        state["view_dirty"] = True
+
+    def on_view_drag(event):
+        drag = state["view_drag"]
+        if not drag:
+            return
+        kind, lx, ly = drag
+        dx, dy = event.x - lx, event.y - ly
+        state["view_drag"] = (kind, event.x, event.y)
+        v = state["view"]
+        if kind == "orbit":
+            v["yaw"] = (v["yaw"] - dx * 0.35) % 360.0
+            v["pitch"] = max(-89.0, min(-5.0, v["pitch"] + dy * 0.25))
+        else:
+            yaw = math.radians(v["yaw"])
+            pitch = math.radians(v["pitch"])
+            # f = 相机指向目标的单位向量；right = f × world_up；up2 = right × f
+            fx = -math.cos(pitch) * math.sin(yaw)
+            fy = math.cos(pitch) * math.cos(yaw)
+            fz = math.sin(pitch)
+            rx, ry = fy, -fx
+            rl = math.hypot(rx, ry) or 1.0
+            rx, ry = rx / rl, ry / rl
+            ux, uy, uz = ry * fz, -rx * fz, rx * fy - ry * fx
+            k = 2.0 * math.tan(math.radians(45.0)) * v["dist"] / max(1, view_canvas.winfo_height())
+            v["target"][0] += -rx * dx * k + ux * dy * k
+            v["target"][1] += -ry * dx * k + uy * dy * k
+            v["target"][2] += uz * dy * k
+        state["view_dirty"] = True
+
+    def on_view_release(_event=None):
+        state["view_drag"] = None
+
+    def on_view_wheel(event):
+        delta = getattr(event, "delta", 0)
+        if delta:
+            factor = 0.9 if delta > 0 else 1.0 / 0.9
+            v = state["view"]
+            v["dist"] = max(0.15, min(4.0, v["dist"] * factor))
+            state["view_dirty"] = True
+        return "break"
+
+    def on_view_reset(_event=None):
+        v = state["view"]
+        v["yaw"] = VIEW_HOME["yaw"]
+        v["pitch"] = VIEW_HOME["pitch"]
+        v["dist"] = VIEW_HOME["dist"]
+        v["target"] = list(VIEW_HOME["target"])
+        state["view_dirty"] = True
+
+    def on_view_configure(_event=None):
+        state["view_dirty"] = True
+
+    view_canvas.bind("<ButtonPress-1>", on_view_press)
+    view_canvas.bind("<B1-Motion>", on_view_drag)
+    view_canvas.bind("<ButtonRelease-1>", on_view_release)
+    view_canvas.bind("<ButtonPress-3>", on_view_press)
+    view_canvas.bind("<B3-Motion>", on_view_drag)
+    view_canvas.bind("<ButtonRelease-3>", on_view_release)
+    view_canvas.bind("<MouseWheel>", on_view_wheel)
+    view_canvas.bind("<Double-Button-1>", on_view_reset)
+    view_canvas.bind("<Configure>", on_view_configure)
+
+    # 初始渲染：单窗口内左侧控制台 + 右侧 3D 视口
     root.update_idletasks()
+    root.update()
     update_overhead_preview(force=True)
-    _arrange_windows(root)
-    root.after(120, lambda: update_overhead_preview(force=True))
+    update_3d_view(force=True)
+    root.after(120, lambda: (update_overhead_preview(force=True), update_3d_view(force=True)))
 
     smoke_sec = float(os.environ.get("SIM_SMOKE_SEC", "0") or 0)
     t_start = time.perf_counter()
@@ -1504,6 +1658,7 @@ def run_gui():
                     f"末端 TCP: X={ee_pos[0]*1000:5.1f}  Y={ee_pos[1]*1000:5.1f}  Z={ee_pos[2]*1000:5.1f} mm"
                 )
                 update_overhead_preview()
+                update_3d_view()
                 try:
                     root.update()
                 except tk.TclError:
