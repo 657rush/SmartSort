@@ -170,10 +170,8 @@ class MuziDummySim:
         p.setPhysicsEngineParameter(numSolverIterations=100)
 
         if gui:
-            # 立即隐藏 PyBullet 自带的 GLFW 窗口：它只作为后台硬件 OpenGL 离屏渲染器，
-            # 真正给用户看的 3D 画面由 Tk 单窗口右侧画布显示（任务栏/Alt-Tab 只有一个窗口）
-            _hide_pybullet_window()
             # 关闭 PyBullet 自带 Gwen UI（其在高 DPI 下裁字且不支持中文），改由高分中文 Tkinter 控制台接管
+            # PyBullet 的 GLFW 窗口会在 run_gui 中被 SetParent 嵌入为 Tk 主窗口右侧的 3D 子视口（原生 60fps 渲染）
             p.configureDebugVisualizer(p.COV_ENABLE_GUI, 0)
             p.configureDebugVisualizer(p.COV_ENABLE_RGB_BUFFER_PREVIEW, 0)
             p.configureDebugVisualizer(p.COV_ENABLE_DEPTH_BUFFER_PREVIEW, 0)
@@ -295,37 +293,21 @@ class MuziDummySim:
         for i in range(4):
             segs.append((corners[i], corners[(i + 1) % 4]))
 
-        # 用极细的实体圆柱绘制视锥线框：getCameraImage 离屏取帧不会绘制 addUserDebugLine 的调试线，
-        # 只有真正的几何体才会出现在 Tk 画布的 3D 视口里。
+        # 原生 OpenGL 3D 视口支持 PyBullet 调试线，视锥线框用 addUserDebugLine 绘制（轻量、实时跟随相机）
         for old_id in self.cam_line_ids:
             try:
-                p.removeBody(old_id)
+                p.removeUserDebugItem(old_id)
             except Exception:
                 pass
         ids = []
         for a, b in segs:
-            vx, vy, vz = b[0] - a[0], b[1] - a[1], b[2] - a[2]
-            length = math.sqrt(vx * vx + vy * vy + vz * vz)
-            if length < 1e-5:
-                continue
-            nx, ny, nz = vx / length, vy / length, vz / length
-            w = 1.0 + nz
-            if w < 1e-6:
-                quat = [1.0, 0.0, 0.0, 0.0]  # 180° 绕 X 轴，使 Z 轴指向 -Z
-            else:
-                inv = 1.0 / math.sqrt(w * w + nx * nx + ny * ny)
-                quat = [-ny * inv, nx * inv, 0.0, w * inv]
-            vis = p.createVisualShape(
-                p.GEOM_CYLINDER, radius=0.0010, length=length, rgbaColor=[0.2, 0.85, 1.0, 0.9],
-            )
-            body = p.createMultiBody(
-                baseMass=0.0,
-                baseCollisionShapeIndex=-1,
-                baseVisualShapeIndex=vis,
-                basePosition=[(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5, (a[2] + b[2]) * 0.5],
-                baseOrientation=quat,
-            )
-            ids.append(body)
+            try:
+                lid = p.addUserDebugLine(
+                    a, b, lineColorRGB=[0.2, 0.85, 1.0], lineWidth=2.0, lifeTime=0,
+                )
+                ids.append(lid)
+            except Exception:
+                pass
         self.cam_line_ids = ids
 
     def _load_robot(self):
@@ -830,12 +812,13 @@ def _find_pybullet_hwnd(pid, exclude_hwnd=0):
     return found[0][0] if found else 0
 
 
-def _hide_pybullet_window(timeout=3.0):
-    """隐藏 PyBullet 自带的 GLFW 顶层窗口，只把它当作后台硬件 OpenGL 渲染器。
+def _embed_pybullet(root, container, timeout=3.0):
+    """把 PyBullet 原生 GLFW 窗口嵌入为 Tk 主窗口右侧的子 HWND。
 
-    这样任务栏和 Alt-Tab 里只有 Tk 主窗口一个窗口；3D 画面由 Tk 右侧画布通过
-    getCameraImage(ER_BULLET_HARDWARE_OPENGL) 离屏取帧显示，鼠标旋转/缩放/平移
-    也由 Tk 画布自己处理，不再依赖第二个原生窗口。
+    原生 OpenGL 直接渲染 3D 视口（60fps、高分辨率、带阴影抗锯齿），不再是离屏取帧贴图。
+    注意：嵌入后只能用 SetWindowPos（不能用 MoveWindow，会引发 GL 渲染死锁）；
+    主窗口采用固定尺寸，避免运行中通过 SetWindowPos 改变 GL 子窗口尺寸后
+    与同一连接的 getCameraImage 预览取帧冲突。
     """
     if sys.platform != "win32":
         return 0
@@ -846,12 +829,33 @@ def _hide_pybullet_window(timeout=3.0):
     user32.GetWindowLongPtrW.restype = ctypes.c_void_p
     user32.SetWindowLongPtrW.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p]
     user32.SetWindowLongPtrW.restype = ctypes.c_void_p
-    user32.ShowWindow.argtypes = [ctypes.c_void_p, ctypes.c_int]
-    user32.ShowWindow.restype = ctypes.c_bool
+    user32.SetParent.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    user32.SetParent.restype = ctypes.c_void_p
+    user32.SetWindowPos.argtypes = [
+        ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int, ctypes.c_int,
+        ctypes.c_int, ctypes.c_int, ctypes.c_uint,
+    ]
+    user32.SetWindowPos.restype = ctypes.c_bool
+    user32.IsWindow.argtypes = [ctypes.c_void_p]
+    user32.IsWindow.restype = ctypes.c_bool
+    user32.EnableWindow.argtypes = [ctypes.c_void_p, ctypes.c_bool]
+    user32.EnableWindow.restype = ctypes.c_bool
 
+    GWL_STYLE = -16
     GWL_EXSTYLE = -20
-    WS_EX_TOOLWINDOW = 0x00000080
+    WS_CHILD = 0x40000000
+    WS_VISIBLE = 0x10000000
+    WS_CLIPSIBLINGS = 0x04000000
+    WS_POPUP = 0x80000000
+    WS_CAPTION = 0x00C00000
+    WS_THICKFRAME = 0x00040000
+    WS_MINIMIZEBOX = 0x00020000
+    WS_MAXIMIZEBOX = 0x00010000
+    WS_SYSMENU = 0x00080000
+    WS_BORDER = 0x00800000
+    WS_DLGFRAME = 0x00400000
     WS_EX_APPWINDOW = 0x00040000
+    WS_EX_TOOLWINDOW = 0x00000080
 
     deadline = time.perf_counter() + timeout
     hwnd = 0
@@ -861,16 +865,38 @@ def _hide_pybullet_window(timeout=3.0):
             break
         time.sleep(0.03)
     if not hwnd:
-        print("[GUI] 未找到 PyBullet 渲染窗口，3D 视口可能空白", flush=True)
+        print("[GUI] 未找到 PyBullet 窗口，无法内嵌 3D 视口", flush=True)
         return 0
+
     try:
-        ex = int(user32.GetWindowLongPtrW(hwnd, GWL_EXSTYLE) or 0)
-        ex = (ex & ~WS_EX_APPWINDOW) | WS_EX_TOOLWINDOW
-        user32.SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex)
-        user32.ShowWindow(hwnd, 0)  # SW_HIDE：不进任务栏、不进 Alt-Tab
-        print(f"[GUI] PyBullet 后台渲染器已就绪并隐藏: 0x{hwnd:X}", flush=True)
+        style = int(user32.GetWindowLongPtrW(hwnd, GWL_STYLE) or 0)
+        new_style = (
+            style
+            & ~(WS_POPUP | WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX
+                | WS_SYSMENU | WS_BORDER | WS_DLGFRAME)
+        ) | WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS
+        user32.SetWindowLongPtrW(hwnd, GWL_STYLE, new_style)
+        exstyle = int(user32.GetWindowLongPtrW(hwnd, GWL_EXSTYLE) or 0)
+        user32.SetWindowLongPtrW(hwnd, GWL_EXSTYLE, (exstyle & ~WS_EX_APPWINDOW) | WS_EX_TOOLWINDOW)
+        user32.SetParent(hwnd, int(container.winfo_id()))
+
+        # 先让 GLFW 子窗口完成父级切换后的消息处理，再设置初始尺寸
+        root.update_idletasks()
+        root.update()
+        time.sleep(0.12)
+        cw, ch = container.winfo_width(), container.winfo_height()
+        if cw >= 20 and ch >= 20:
+            user32.SetWindowPos(hwnd, 0, 0, 0, cw, ch, 0x0004 | 0x0010 | 0x0200)
+        time.sleep(0.12)
+        root.update()
+        # 让内嵌 GL 窗口只负责显示，鼠标输入统一交给 Tk 父容器处理（避免嵌入窗口吞事件/卡死）
+        try:
+            user32.EnableWindow(hwnd, False)
+        except Exception:
+            pass
+        print(f"[GUI] 3D 原生视口已内嵌: 3D=0x{hwnd:X} 尺寸={cw}x{ch}", flush=True)
     except Exception as exc:
-        print(f"[GUI] 隐藏 PyBullet 窗口失败(不影响 3D 渲染): {exc}", flush=True)
+        print(f"[GUI] 3D 视口内嵌失败: {exc}", flush=True)
     return hwnd
 
 
@@ -910,6 +936,9 @@ def run_gui():
     except Exception:
         root.geometry("1600x900+10+8")
     root.minsize(1100, 700)
+    # 原生 OpenGL 3D 视口采用固定窗口尺寸：运行中动态缩放内嵌 GL 子窗口会与摄像头预览
+    # 离屏取帧争用同一 PyBullet 渲染上下文，长时间运行可能卡死；锁定布局可保证 60fps 稳定。
+    root.resizable(False, False)
 
     font_title = ("Microsoft YaHei UI", 11, "bold")
     font_norm = ("Microsoft YaHei UI", 9)
@@ -926,18 +955,12 @@ def run_gui():
         "photo": None,
         "cam_cfg": dict(camera_cfg),
         "cam_save_job": None,
+        "cam_drag_dirty": False,
+        "last_marker_t": 0.0,
         "preview_rect": (0, 0, 300, 225),
-        # 右侧 3D 视口：由隐藏的 PyBullet OpenGL 上下文硬件离屏取帧，画在同一 Tk 窗口里
-        "view": {
-            "yaw": 48.0, "pitch": -28.0, "dist": 0.62,
-            "target": [0.11, 0.0, 0.14],
-        },
+        # 原生 3D 视口相机（PyBullet 调试相机参数），由 Tk 父容器接管鼠标操作
+        "view": {"yaw": 48.0, "pitch": -28.0, "dist": 0.62, "target": [0.11, 0.0, 0.14]},
         "view_drag": None,
-        "view_photo": None,
-        "view_item": None,
-        "view_size": (0, 0),
-        "view_dirty": True,
-        "last_view_t": 0.0,
     }
 
     def on_close():
@@ -946,7 +969,7 @@ def run_gui():
 
     root.protocol("WM_DELETE_WINDOW", on_close)
 
-    # ---- 单窗口双栏布局：左侧 Tk 控制台，右侧同一窗口内的 3D 画布视口 ----
+    # ---- 单窗口双栏布局：左侧 Tk 控制台，右侧内嵌 PyBullet 原生 OpenGL 3D 视口 ----
     left_panel = tk.Frame(root, bg="#11161f", width=566)
     left_panel.pack(side="left", fill="y")
     left_panel.pack_propagate(False)
@@ -959,11 +982,83 @@ def run_gui():
         right_head, text="3D 视口 · 左键旋转 / 右键平移 / 滚轮缩放 / 双击复位", bg="#11161f", fg="#94a3b8",
         font=("Microsoft YaHei UI", 9, "bold"),
     ).pack(side="left", padx=10, pady=4)
-    view_canvas = tk.Canvas(
-        right_panel, bg="#0b0e14", highlightbackground="#283548", highlightthickness=1, bd=0,
-        cursor="fleur",
-    )
-    view_canvas.pack(fill="both", expand=True, pady=(4, 0))
+    gl_container = tk.Frame(right_panel, bg="#0b0e14", highlightbackground="#283548", highlightthickness=1)
+    gl_container.pack(fill="both", expand=True, pady=(4, 0))
+
+    # ---- 3D 原生视口相机控制（GL 子窗口只显示，Tk 容器接收鼠标） ----
+    VIEW_HOME = {"yaw": 48.0, "pitch": -28.0, "dist": 0.62, "target": [0.11, 0.0, 0.14]}
+
+    def apply_3d_view():
+        v = state["view"]
+        try:
+            p.resetDebugVisualizerCamera(
+                cameraDistance=float(v["dist"]),
+                cameraYaw=float(v["yaw"]),
+                cameraPitch=float(v["pitch"]),
+                cameraTargetPosition=[float(x) for x in v["target"]],
+            )
+        except Exception:
+            pass
+
+    def on_3d_press(event, mode):
+        state["view_drag"] = (mode, event.x, event.y)
+
+    def on_3d_drag(event):
+        drag = state["view_drag"]
+        if not drag:
+            return
+        mode, lx, ly = drag
+        dx, dy = event.x - lx, event.y - ly
+        state["view_drag"] = (mode, event.x, event.y)
+        v = state["view"]
+        if mode == "orbit":
+            v["yaw"] = (v["yaw"] - dx * 0.35) % 360.0
+            v["pitch"] = max(-89.0, min(-5.0, v["pitch"] + dy * 0.25))
+        else:
+            yaw = math.radians(v["yaw"])
+            pitch = math.radians(v["pitch"])
+            fx = -math.cos(pitch) * math.sin(yaw)
+            fy = math.cos(pitch) * math.cos(yaw)
+            fz = math.sin(pitch)
+            rx, ry = fy, -fx
+            rl = math.hypot(rx, ry) or 1.0
+            rx, ry = rx / rl, ry / rl
+            ux, uy, uz = ry * fz, -rx * fz, rx * fy - ry * fx
+            k = 2.0 * math.tan(math.radians(30.0)) * v["dist"] / max(1, gl_container.winfo_height() or 900)
+            v["target"][0] += -rx * dx * k + ux * dy * k
+            v["target"][1] += -ry * dx * k + uy * dy * k
+            v["target"][2] += uz * dy * k
+        apply_3d_view()
+
+    def on_3d_release(_event=None):
+        state["view_drag"] = None
+
+    def on_3d_wheel(event):
+        delta = getattr(event, "delta", 0)
+        if delta:
+            factor = 0.9 if delta > 0 else 1.0 / 0.9
+            v = state["view"]
+            v["dist"] = max(0.18, min(3.5, v["dist"] * factor))
+            apply_3d_view()
+        return "break"
+
+    def on_3d_reset(_event=None):
+        v = state["view"]
+        v["yaw"] = VIEW_HOME["yaw"]
+        v["pitch"] = VIEW_HOME["pitch"]
+        v["dist"] = VIEW_HOME["dist"]
+        v["target"] = list(VIEW_HOME["target"])
+        apply_3d_view()
+
+    gl_container.config(cursor="fleur")
+    gl_container.bind("<ButtonPress-1>", lambda e: on_3d_press(e, "orbit"))
+    gl_container.bind("<B1-Motion>", on_3d_drag)
+    gl_container.bind("<ButtonRelease-1>", on_3d_release)
+    gl_container.bind("<ButtonPress-3>", lambda e: on_3d_press(e, "pan"))
+    gl_container.bind("<B3-Motion>", on_3d_drag)
+    gl_container.bind("<ButtonRelease-3>", on_3d_release)
+    gl_container.bind("<MouseWheel>", on_3d_wheel)
+    gl_container.bind("<Double-Button-1>", on_3d_reset)
 
     # ---- 顶部状态与实时末端坐标 ----
     top_card = tk.Frame(left_panel, bg="#18202c", highlightbackground="#283548", highlightthickness=1, padx=10, pady=4)
@@ -1169,7 +1264,6 @@ def run_gui():
                 f"末端 TCP: X={ee_pos[0]*1000:5.1f}  Y={ee_pos[1]*1000:5.1f}  Z={ee_pos[2]*1000:5.1f} mm"
             )
             update_overhead_preview()
-            update_3d_view()
             root.update()
         except tk.TclError:
             state["closed"] = True
@@ -1303,7 +1397,7 @@ def run_gui():
         if state["closed"] or not preview_var.get():
             return
         now = time.perf_counter()
-        if not force and (now - state["last_cam_t"] < 0.2):
+        if not force and (now - state["last_cam_t"] < 0.1):
             return
         state["last_cam_t"] = now
         try:
@@ -1338,13 +1432,14 @@ def run_gui():
     cam_vars = {k: tk.StringVar(value=f"{state['cam_cfg'][k]:.1f}") for k in CAMERA_DEFAULT}
     cam_steps = {"x_mm": 5.0, "y_mm": 5.0, "z_mm": 10.0, "tilt_deg": 1.0, "yaw_deg": 5.0, "fov_deg": 1.0}
 
-    def set_camera_state(cfg, save=False):
+    def set_camera_state(cfg, save=False, render=True):
         cfg = normalize_camera(cfg)
         state["cam_cfg"] = cfg
         for k in CAMERA_DEFAULT:
             cam_vars[k].set(f"{cfg[k]:.1f}")
         sim.update_camera_marker(cfg)
-        update_overhead_preview(force=True)
+        if render:
+            update_overhead_preview(force=True)
         if save:
             if state["cam_save_job"] is not None:
                 try:
@@ -1456,14 +1551,14 @@ def run_gui():
         if mode == "orbit":
             cfg["yaw_deg"] = cfg["yaw_deg"] + dx * 0.35
             cfg["tilt_deg"] = cfg["tilt_deg"] + dy * 0.25
-            set_camera_state(cfg, save=False)
+            set_camera_state(cfg, save=False, render=False)
         elif mode == "pan":
             wpp, fr = _canvas_world_per_px()
             # 拖拽方向与画面内容移动方向一致：沿画面上/下(up)与右(right)反推相机平移
             for i, key in ((0, "x_mm"), (1, "y_mm")):
                 delta_m = fr["up"][i] * dy * wpp - fr["right"][i] * dx * wpp
                 cfg[key] = cfg[key] + delta_m * 1000.0
-            set_camera_state(cfg, save=False)
+            set_camera_state(cfg, save=False, render=False)
 
     def on_cam_release(_event=None):
         if drag["mode"]:
@@ -1502,131 +1597,12 @@ def run_gui():
     canvas.bind("<MouseWheel>", on_cam_wheel)
     canvas.bind("<Configure>", on_canvas_configure)
 
-    # ================= 3D 视口：同一 Tk 窗口内画布 + 隐藏 PyBullet 硬件离屏渲染 =================
-    VIEW_HOME = {"yaw": 48.0, "pitch": -28.0, "dist": 0.62, "target": [0.11, 0.0, 0.14]}
-
-    def _view_eye_target():
-        v = state["view"]
-        yaw = math.radians(v["yaw"])
-        pitch = math.radians(v["pitch"])
-        d = v["dist"]
-        t = v["target"]
-        eye = [
-            t[0] + d * math.cos(pitch) * math.sin(yaw),
-            t[1] - d * math.cos(pitch) * math.cos(yaw),
-            t[2] - d * math.sin(pitch),
-        ]
-        return eye, list(t)
-
-    def update_3d_view(force=False):
-        if state["closed"]:
-            return
-        cw, ch = view_canvas.winfo_width(), view_canvas.winfo_height()
-        if cw < 40 or ch < 40:
-            return
-        now = time.perf_counter()
-        if not force and not state["view_dirty"] and (now - state["last_view_t"] < 1.0 / 28.0):
-            return
-        state["last_view_t"] = now
-        state["view_dirty"] = False
-        state["view_size"] = (cw, ch)
-        eye, target = _view_eye_target()
-        try:
-            img = sim.render_camera(
-                eye, target, up=(0, 0, 1), width=cw, height=ch, fov=90.0,
-                renderer=p.ER_BULLET_HARDWARE_OPENGL,
-            )
-        except Exception:
-            try:
-                img = sim.render_camera(
-                    eye, target, up=(0, 0, 1), width=cw, height=ch, fov=90.0,
-                    renderer=p.ER_TINY_RENDERER,
-                )
-            except Exception:
-                return
-        try:
-            photo = ImageTk.PhotoImage(img, master=root)
-            state["view_photo"] = photo
-            if state["view_item"] is None:
-                state["view_item"] = view_canvas.create_image(0, 0, anchor="nw", image=photo)
-            else:
-                view_canvas.itemconfig(state["view_item"], image=photo)
-                view_canvas.coords(state["view_item"], 0, 0)
-        except Exception:
-            pass
-
-    def on_view_press(event):
-        kind = "orbit" if getattr(event, "num", 1) == 1 else "pan"
-        state["view_drag"] = (kind, event.x, event.y)
-        state["view_dirty"] = True
-
-    def on_view_drag(event):
-        drag = state["view_drag"]
-        if not drag:
-            return
-        kind, lx, ly = drag
-        dx, dy = event.x - lx, event.y - ly
-        state["view_drag"] = (kind, event.x, event.y)
-        v = state["view"]
-        if kind == "orbit":
-            v["yaw"] = (v["yaw"] - dx * 0.35) % 360.0
-            v["pitch"] = max(-89.0, min(-5.0, v["pitch"] + dy * 0.25))
-        else:
-            yaw = math.radians(v["yaw"])
-            pitch = math.radians(v["pitch"])
-            # f = 相机指向目标的单位向量；right = f × world_up；up2 = right × f
-            fx = -math.cos(pitch) * math.sin(yaw)
-            fy = math.cos(pitch) * math.cos(yaw)
-            fz = math.sin(pitch)
-            rx, ry = fy, -fx
-            rl = math.hypot(rx, ry) or 1.0
-            rx, ry = rx / rl, ry / rl
-            ux, uy, uz = ry * fz, -rx * fz, rx * fy - ry * fx
-            k = 2.0 * math.tan(math.radians(45.0)) * v["dist"] / max(1, view_canvas.winfo_height())
-            v["target"][0] += -rx * dx * k + ux * dy * k
-            v["target"][1] += -ry * dx * k + uy * dy * k
-            v["target"][2] += uz * dy * k
-        state["view_dirty"] = True
-
-    def on_view_release(_event=None):
-        state["view_drag"] = None
-
-    def on_view_wheel(event):
-        delta = getattr(event, "delta", 0)
-        if delta:
-            factor = 0.9 if delta > 0 else 1.0 / 0.9
-            v = state["view"]
-            v["dist"] = max(0.15, min(4.0, v["dist"] * factor))
-            state["view_dirty"] = True
-        return "break"
-
-    def on_view_reset(_event=None):
-        v = state["view"]
-        v["yaw"] = VIEW_HOME["yaw"]
-        v["pitch"] = VIEW_HOME["pitch"]
-        v["dist"] = VIEW_HOME["dist"]
-        v["target"] = list(VIEW_HOME["target"])
-        state["view_dirty"] = True
-
-    def on_view_configure(_event=None):
-        state["view_dirty"] = True
-
-    view_canvas.bind("<ButtonPress-1>", on_view_press)
-    view_canvas.bind("<B1-Motion>", on_view_drag)
-    view_canvas.bind("<ButtonRelease-1>", on_view_release)
-    view_canvas.bind("<ButtonPress-3>", on_view_press)
-    view_canvas.bind("<B3-Motion>", on_view_drag)
-    view_canvas.bind("<ButtonRelease-3>", on_view_release)
-    view_canvas.bind("<MouseWheel>", on_view_wheel)
-    view_canvas.bind("<Double-Button-1>", on_view_reset)
-    view_canvas.bind("<Configure>", on_view_configure)
-
-    # 初始渲染：单窗口内左侧控制台 + 右侧 3D 视口
+    # 初始渲染：左侧控制台 + 右侧内嵌 PyBullet 原生 OpenGL 3D 视口（60fps 原生渲染）
     root.update_idletasks()
     root.update()
+    _embed_pybullet(root, gl_container)
     update_overhead_preview(force=True)
-    update_3d_view(force=True)
-    root.after(120, lambda: (update_overhead_preview(force=True), update_3d_view(force=True)))
+    root.after(150, lambda: update_overhead_preview(force=True))
 
     smoke_sec = float(os.environ.get("SIM_SMOKE_SEC", "0") or 0)
     t_start = time.perf_counter()
@@ -1659,7 +1635,6 @@ def run_gui():
                     f"末端 TCP: X={ee_pos[0]*1000:5.1f}  Y={ee_pos[1]*1000:5.1f}  Z={ee_pos[2]*1000:5.1f} mm"
                 )
                 update_overhead_preview()
-                update_3d_view()
                 try:
                     root.update()
                 except tk.TclError:
