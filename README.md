@@ -57,6 +57,8 @@ D:\software\STM32CubeCLT_1.22.0\STM32CubeProgrammer\bin\STM32_Programmer_CLI.exe
 
 ## 仿真环境（`sim/`）
 
+**Windows 免安装版**：在 [Releases](https://github.com/657rush/SmartSort/releases/tag/sim-v1.0) 下载 `MuziSim_Portable_Win64.zip`（约 48.5 MB），解压后双击 `MuziSim.exe`，无需安装 Python。源码仓库不重复提交该 ZIP，避免每次打包都让 Git 历史膨胀。
+
 `sim/model_a_dummy/meshes/` 已随仓库提交（29 个 STL，约 47 MB），克隆后无需重新生成网格，可直接运行仿真：
 
 ```powershell
