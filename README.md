@@ -55,13 +55,21 @@ D:\software\STM32CubeCLT_1.22.0\STM32CubeProgrammer\bin\STM32_Programmer_CLI.exe
 3. **写零点**：串口发送 `#APPLY_HOME 0`，确认返回 `ok APPLY_HOME ALL (.../6 confirmed)`（仅 TXOK，不等同于已写入）。
 4. **重启生效**：串口发送 `#REBOOT`（或手动断电重启一次），完成零点标定。
 
-## 仿真环境网格恢复（`sim/`）
+## 仿真环境（`sim/`）
 
-为保持 Git 仓库轻巧，`sim/model_a_dummy/meshes/*.stl` 未纳入版本跟踪。若需运行 3D 仿真，在已安装 `arm_sim` Conda 环境且保留原始 CAD 目录 `../research/dummy/model/A/STL文件（全）/` 的前提下执行：
+`sim/model_a_dummy/meshes/` 已随仓库提交（29 个 STL，约 47 MB），克隆后无需重新生成网格，可直接运行仿真：
 
 ```powershell
+# 需已安装 arm_sim Conda 环境（Python 3.10 + pybullet + numpy + pillow + trimesh）
 $env:PATH="C:\Programs\miniconda3\envs\arm_sim;C:\Programs\miniconda3\envs\arm_sim\Library\bin;C:\Programs\miniconda3\envs\arm_sim\Scripts;$env:PATH"
+python sim\run_sim.py              # 交互式 3D 界面
+python sim\run_sim.py --headless   # 无头验收并生成 preview_muzi_v1.png
+```
+
+如需从原始 CAD 重新生成网格（需保留 `../research/dummy/model/A/STL文件（全）/`）：
+
+```powershell
 python sim\build_model_a_urdf.py
 ```
 
-随后直接运行 `sim\启动木子仿真.bat` 即可启动。
+也可直接运行 `sim\启动木子仿真.bat`（脚本内的 Python 路径按本机环境硬编码，换机需修改）。

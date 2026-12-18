@@ -15,8 +15,7 @@ __pycache__/
 .venv/
 venv/
 
-# 仿真生成的大体积 STL 与截图
-sim/model_a_dummy/meshes/*.stl
+# 仿真生成截图（STL 网格已纳入版本跟踪）
 sim/preview_*.png
 
 # 模型权重、日志、IDE 与敏感凭证
