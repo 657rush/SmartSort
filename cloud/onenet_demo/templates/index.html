@@ -312,6 +312,23 @@
 
   .grid-2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
   .grid-3{display:grid;grid-template-columns:repeat(3, 1fr);gap:8px}
+  .grid-4{display:grid;grid-template-columns:repeat(4, 1fr);gap:8px}
+  .btn-warn{
+    border-color:#7C5214;
+    background:#2A1F0D;
+    color:#FCD34D;
+  }
+  .btn-warn:hover{background:#3A2A10;border-color:#B45309}
+  .ik-presets{
+    display:inline-flex;
+    align-items:center;
+    gap:6px;
+  }
+  .btn-xs{
+    height:24px;
+    padding:0 8px;
+    font-size:11px;
+  }
 
   .status-box{
     display:flex;
@@ -489,6 +506,7 @@
     .viewport{max-height:none}
     .joint-grid{grid-template-columns:repeat(3, minmax(0, 1fr))}
     .ik-grid{grid-template-columns:repeat(3, minmax(0, 1fr))}
+    .grid-4{grid-template-columns:repeat(2, 1fr)}
     .btn{height:42px}
     .btn-sm{height:34px}
     .btn-enable,.btn-estop{height:52px}
@@ -548,10 +566,11 @@
           <button type="button" class="btn btn-enable" onclick="sendCmd({action:'start'}, '使能电机')">使能电机</button>
           <button type="button" class="btn btn-estop" onclick="sendCmd({action:'stop'}, '紧急停止')">紧急停止</button>
         </div>
-        <div class="grid-3">
+        <div class="grid-4">
           <button type="button" class="btn" onclick="sendCmd({action:'home'}, '回零')">回零</button>
           <button type="button" class="btn" onclick="sendCmd({action:'reset'}, '折叠')">折叠</button>
           <button type="button" class="btn" onclick="sendCmd({action:'status'}, '查节点')">查节点</button>
+          <button type="button" class="btn btn-warn" onclick="confirmApplyHome()">设零点</button>
         </div>
         <div id="cmd-toast" class="toast" role="status" aria-live="polite"></div>
         <div class="status-box num">
@@ -611,15 +630,18 @@
       <section class="panel ctrl-block" aria-label="逆解坐标">
         <div class="block-head">
           <span>逆解坐标</span>
-          <span class="num">@X,Y,Z,A,B,C,速度</span>
+          <div class="ik-presets">
+            <button type="button" class="btn btn-xs" onclick="setIkPosePreset(180, 0, 180, '垂直朝下')">垂直朝下</button>
+            <button type="button" class="btn btn-xs" onclick="setIkPosePreset(0, 90, 0, '水平朝前')">水平朝前</button>
+          </div>
         </div>
         <div class="ik-grid num">
-          <label class="ik-cell"><span class="ik-lbl">X (mm)</span><input id="ik-x" class="field ik-input" type="number" step="1" min="-500" max="500" value="222"></label>
+          <label class="ik-cell"><span class="ik-lbl">X (mm)</span><input id="ik-x" class="field ik-input" type="number" step="1" min="-500" max="500" value="200"></label>
           <label class="ik-cell"><span class="ik-lbl">Y (mm)</span><input id="ik-y" class="field ik-input" type="number" step="1" min="-500" max="500" value="0"></label>
-          <label class="ik-cell"><span class="ik-lbl">Z (mm)</span><input id="ik-z" class="field ik-input" type="number" step="1" min="-500" max="500" value="307"></label>
-          <label class="ik-cell"><span class="ik-lbl">A (°)</span><input id="ik-a" class="field ik-input" type="number" step="1" min="-180" max="180" value="0"></label>
+          <label class="ik-cell"><span class="ik-lbl">Z (mm)</span><input id="ik-z" class="field ik-input" type="number" step="1" min="-500" max="500" value="160"></label>
+          <label class="ik-cell"><span class="ik-lbl">A (°)</span><input id="ik-a" class="field ik-input" type="number" step="1" min="-180" max="180" value="180"></label>
           <label class="ik-cell"><span class="ik-lbl">B (°)</span><input id="ik-b" class="field ik-input" type="number" step="1" min="-180" max="180" value="0"></label>
-          <label class="ik-cell"><span class="ik-lbl">C (°)</span><input id="ik-c" class="field ik-input" type="number" step="1" min="-180" max="180" value="0"></label>
+          <label class="ik-cell"><span class="ik-lbl">C (°)</span><input id="ik-c" class="field ik-input" type="number" step="1" min="-180" max="180" value="180"></label>
         </div>
         <div class="ik-actions">
           <label class="ik-speed-wrap">速度<input id="ik-speed" class="field ik-speed num" type="number" min="1" max="100" step="1" value="20"></label>
@@ -706,6 +728,24 @@ function sendPoseMove(){
   const c = Number(document.getElementById('ik-c').value) || 0;
   const speed = Math.max(1, Math.min(100, Math.round(Number(document.getElementById('ik-speed').value) || 20)));
   sendCmd({action:'move_pose', x, y, z, a, b, c, speed}, `@${x},${y},${z}`);
+}
+
+function setIkPosePreset(a, b, c, name){
+  document.getElementById('ik-a').value = String(a);
+  document.getElementById('ik-b').value = String(b);
+  document.getElementById('ik-c').value = String(c);
+  setToast(`已选姿态：${name} (${a}, ${b}, ${c})`, 'ok');
+}
+
+async function confirmApplyHome(){
+  if(!window.confirm('确认已将机械臂摆至折叠休眠态 REST_POSE？\n确定后将写入零点 (#APPLY_HOME 0) 并重启主控 (#REBOOT) 使其生效。')){
+    return;
+  }
+  const r1 = await sendCmd({action:'apply_home'}, '写入零点');
+  if(r1 && r1.ok){
+    setToast('零点已写入，正在重启主控生效...', 'ok');
+    setTimeout(() => { sendCmd({action:'reboot'}, '重启生效'); }, 600);
+  }
 }
 
 async function readPose(){

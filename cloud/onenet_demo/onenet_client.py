@@ -293,6 +293,12 @@ class MockOneNetClient:
         elif upper == "#STATUS":
             self._state["nodes_online"] = "1,2,3,4,5,6"
             self._state["last_reply"] = "ok online=1,2,3,4,5,6 (6/6 ONLINE)"
+        elif upper == "#APPLY_HOME 0":
+            self._state["last_reply"] = "ok APPLY_HOME ALL (6/6 online) saved (mock)"
+        elif upper == "#REBOOT":
+            self._state["fsm_state"] = "IDLE"
+            self._state["arm_enable"] = False
+            self._state["last_reply"] = "ok REBOOTING motors + controller... (mock)"
         elif upper == "#GETLPOS":
             self._state["last_reply"] = "ok 222.00 0.00 307.00 0.00 0.00 0.00"
         elif upper.startswith("@"):

@@ -238,6 +238,10 @@ def api_arm_cmd():
         params = {"arm_cmd": "!RESET"}
     elif action == "status":
         params = {"arm_cmd": "#STATUS"}
+    elif action == "apply_home":
+        params = {"arm_cmd": "#APPLY_HOME 0"}
+    elif action == "reboot":
+        params = {"arm_cmd": "#REBOOT"}
     elif action == "move_joint":
         try:
             node = int(data.get("node", 0))
