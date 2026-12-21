@@ -2,11 +2,8 @@
 #include "dummy_robot.h"
 #include "freertos_inc.h"
 #include "interface_can.hpp"
-#include <cmath>
-#include <cstring>
 
 extern DummyRobot dummy;
-extern volatile bool g_can_rx_verbose;
 
 void OnUsbAsciiCmd(const char* _cmd, size_t _len, StreamSink &_responseChannel)
 {
@@ -17,13 +14,12 @@ void OnUsbAsciiCmd(const char* _cmd, size_t _len, StreamSink &_responseChannel)
         std::string s(_cmd);
         if (s.find("STOP") != std::string::npos)
         {
-            dummy.SetEnable(false);
-            dummy.commandHandler.ClearFifo();
+            dummy.commandHandler.EmergencyStop();
             Respond(_responseChannel, "Stopped ok\r\n");
         } else if (s.find("START") != std::string::npos)
         {
-            const bool enabled = dummy.SetEnable(true);
-            Respond(_responseChannel, "%s", enabled ? "Started ok\r\n" : "error enable 6/6 tx\r\n");
+            dummy.SetEnable(true);
+            Respond(_responseChannel, "Started ok\r\n");
         } else if (s.find("HOME") != std::string::npos)
         {
             dummy.Homing();
@@ -124,6 +120,7 @@ void OnUsbAsciiCmd(const char* _cmd, size_t _len, StreamSink &_responseChannel)
             Respond(_responseChannel, "ok Set command mode to [%lu]\r\n", mode);
         } else if (s.find("STATUS") != std::string::npos)
         {
+            dummy.RefreshOnlineAngles();
             uint32_t now = HAL_GetTick();
             Respond(_responseChannel,
                     "ok M1:%s(%lums) M2:%s(%lums) M3:%s(%lums) "
@@ -163,13 +160,12 @@ void OnUart4AsciiCmd(const char* _cmd, size_t _len, StreamSink &_responseChannel
         std::string s(_cmd);
         if (s.find("STOP") != std::string::npos)
         {
-            dummy.SetEnable(false);
-            dummy.commandHandler.ClearFifo();
+            dummy.commandHandler.EmergencyStop();
             Respond(_responseChannel, "Stopped ok");
         } else if (s.find("START") != std::string::npos)
         {
-            const bool enabled = dummy.SetEnable(true);
-            Respond(_responseChannel, "%s", enabled ? "Started ok" : "error enable tx");
+            dummy.SetEnable(true);
+            Respond(_responseChannel, "Started ok");
         } else if (s.find("HOME") != std::string::npos)
         {
             dummy.Homing();
@@ -211,6 +207,7 @@ void OnUart4AsciiCmd(const char* _cmd, size_t _len, StreamSink &_responseChannel
             Respond(_responseChannel, "Set command mode to [%lu]", mode);
         } else if (s.find("STATUS") != std::string::npos)
         {
+            dummy.RefreshOnlineAngles();
             uint32_t now = HAL_GetTick();
             Respond(_responseChannel,
                     "ok M1:%s(%lums) M2:%s(%lums) M3:%s(%lums) "
@@ -268,23 +265,27 @@ void OnUart1AsciiCmd(const char* _cmd, size_t _len, StreamSink &_responseChannel
             if (node == 0)
             {
                 dummy.DiscoverMotors();
-                for (int i = 1; i <= 6; i++)
-                    if (dummy.IsMotorOnline(i))
-                        dummy.motorJ[i]->ApplyPositionAsHome();
-                osDelay(200); // 等驱动板写入 Flash；失败帧单独列出
                 int applied = 0;
                 for (int i = 1; i <= 6; i++)
-                    if (dummy.IsMotorOnline(i) && dummy.motorJ[i]->lastCommandResult == CAN_TX_QUEUED)
+                {
+                    if (dummy.IsMotorOnline(i))
+                    {
+                        dummy.motorJ[i]->ApplyPositionAsHome();
+                        osDelay(10);
                         applied++;
-                Respond(_responseChannel, "%s APPLY_HOME ALL (%d/6 confirmed) send #REBOOT or power-cycle to save\r\n",
-                        applied == 6 ? "ok" : "error", applied);
+                    }
+                }
+                osDelay(200); // 等待驱动板主循环将 encoderHomeOffset 写入 Flash
+                if (applied == 0)
+                    Respond(_responseChannel, "warn APPLY_HOME ALL: 0/6 motors online!\r\n");
+                else
+                    Respond(_responseChannel, "ok APPLY_HOME ALL (%d/6 online) saved, send #REBOOT or power-cycle\r\n", applied);
             }
             else
             {
-                const bool ack = dummy.motorJ[node]->ApplyPositionAsHome();
+                dummy.motorJ[node]->ApplyPositionAsHome();
                 osDelay(200);
-                Respond(_responseChannel, "%s APPLY_HOME M[%lu]; send #REBOOT or power-cycle to save\r\n",
-                        ack ? "ok" : "error", node);
+                Respond(_responseChannel, "ok APPLY_HOME M[%lu] saved, send #REBOOT or power-cycle\r\n", node);
             }
             return;
         }
@@ -302,15 +303,12 @@ void OnUart1AsciiCmd(const char* _cmd, size_t _len, StreamSink &_responseChannel
             uint32_t tec = (esr >> 16) & 0xFF;
             uint32_t rec = (esr >> 24) & 0xFF;
             Respond(_responseChannel,
-                    "ok CAN1 tx=%lu txok=%lu tx_to=%lu tx_ack_to=%lu late_ok=%lu rx=%lu err=%d bof=%lu rx_ovr=%lu TEC=%lu REC=%lu\r\n",
+                    "ok CAN1 tx=%lu rx=%lu err=%d bof=%lu tx_to=%lu rx_ovr=%lu TEC=%lu REC=%lu\r\n",
                     (unsigned long)can1Ctx.tx_msg_cnt,
-                    (unsigned long)can1Ctx.TxMailboxCompleteCallbackCnt,
-                    (unsigned long)can1Ctx.tx_timeout_cnt,
-                    (unsigned long)can1Ctx.tx_ack_timeout_cnt,
-                    (unsigned long)can1Ctx.tx_late_ok_cnt,
                     (unsigned long)can1Ctx.received_msg_cnt,
                     can1Ctx.ErrorCallbackCnt,
                     (unsigned long)can1Ctx.bus_off_cnt,
+                    (unsigned long)can1Ctx.tx_timeout_cnt,
                     (unsigned long)can1Ctx.rx_overrun_cnt,
                     (unsigned long)tec,
                     (unsigned long)rec);
@@ -323,14 +321,12 @@ void OnUart1AsciiCmd(const char* _cmd, size_t _len, StreamSink &_responseChannel
         std::string s(_cmd);
         if (s.find("STOP") != std::string::npos)
         {
-            dummy.SetEnable(false);
-            dummy.commandHandler.ClearFifo();
+            dummy.commandHandler.EmergencyStop();
             Respond(_responseChannel, "Stopped ok\r\n");
         } else if (s.find("START") != std::string::npos)
         {
-            const bool enabled = dummy.SetEnable(true);
-            Respond(_responseChannel, "%s", enabled ? "Started ok\r\n" : "error enable 6/6 tx\r\n");
-            return;
+            dummy.SetEnable(true);
+            Respond(_responseChannel, "Started ok\r\n");
         } else if (s.find("HOME") != std::string::npos)
         {
             if (!dummy.IsEnabled())
@@ -364,88 +360,76 @@ void OnUart1AsciiCmd(const char* _cmd, size_t _len, StreamSink &_responseChannel
         std::string s(_cmd);
         if (s.find("TRACE") != std::string::npos)
         {
+            // #TRACE <node> <ms> <period_ms> <angle>
+            // 在板内按固定周期连问角度并把每个样本打成一行 CSV，
+            // 采样率只受 CAN 往返限制（1~2ms），不受 UART 阻塞影响。
             uint32_t node = 5, dur_ms = 6000, period_ms = 4;
             float goal = 0.0f;
             sscanf(_cmd, "#TRACE %lu %lu %lu %f", &node, &dur_ms, &period_ms, &goal);
             if (node < 1 || node > 6) node = 5;
             if (period_ms < 1) period_ms = 1;
+
             Respond(_responseChannel, "trace start node=%lu dur=%lums period=%lums goal=%.2f\r\n",
                     node, dur_ms, period_ms, goal);
 
+            extern volatile bool g_can_rx_verbose;
+            bool prevVerbose = g_can_rx_verbose;
+            g_can_rx_verbose = false;   // 采样期间关掉 CAN 日志刷屏
+
+            // 先把目标角发下去触发运动（本任务随后阻塞，收不到后续命令）
+            if (goal > -900.0f)
+                dummy.motorJ[node]->SetAngle(goal);
+
             CtrlStepMotor* motor = dummy.motorJ[node];
-            // 先只暂停，不把采样误当成到位；退出时一定恢复原值（默认保持关闭）。
-            const bool prevVerbose = g_can_rx_verbose;
-            g_can_rx_verbose = false;
-            const bool moveSent = goal <= -900.0f || motor->SetAngle(goal);
-            const uint32_t t_start = HAL_GetTick();
-            uint32_t t_next = t_start;
-            while ((int32_t)(t_next - t_start) < (int32_t)dur_ms)
+            uint32_t t_start = HAL_GetTick();
+            uint32_t t_next  = t_start;
+
+            while ((HAL_GetTick() - t_start) < dur_ms)
             {
-                if ((int32_t)(HAL_GetTick() - t_next) < 0)
-                {
-                    osDelay(1);
-                    continue;
-                }
+                // 到点才发查询，避免把 CAN 打满
+                uint32_t now = HAL_GetTick();
+                if ((int32_t)(now - t_next) < 0) { osDelay(1); continue; }
                 t_next += period_ms;
 
-                // 单播实际采样：只收指定节点、指定查询的本次新样本。
-                volatile uint32_t& received = motor->jointRevision;
-                uint32_t before = received;
-                if (motor->UpdateAngle())
-                {
-                    const uint32_t deadline = HAL_GetTick() + 20;
-                    while ((int32_t)(deadline - HAL_GetTick()) >= 0 && received == before)
-                        osDelay(1);
-                }
-                const bool got = received != before;
-                const float deg = motor->angle;
-                if (got)  // 多处会查询/占位读取；只发布 ISR 已校验的样本。
-                    dummy.UpdateJointAnglesCallback();
-                const volatile float& curRaw = motor->lastCurrent;
-                const volatile uint32_t& currentRx = motor->currentRevision;
-                const uint32_t oldCur = currentRx;
-                const uint32_t curStart = HAL_GetTick();
-                if (motor->UpdateCurrent())
-                {
-                    while ((int32_t)(curStart + 20 - HAL_GetTick()) >= 0 && currentRx == oldCur)
-                        osDelay(1);
-                }
-                const bool curOk = currentRx != oldCur && isfinite(curRaw);
-                const float cur = curOk ? curRaw : 0.0f;
-                printf("T,%lu,%d,%.4f,%.4f\r\n",
-                       HAL_GetTick() - t_start, got ? 1 : 0, deg, cur);
-                if (!moveSent)
-                    printf("error trace tx goal\r\n");
-                else if (!got || !curOk)
-                    printf("T,%lu,%d,%.4f,%d\r\n",
-                           HAL_GetTick() - t_start, got ? 1 : 0, deg, curOk ? 1 : 0);
+                uint32_t revBefore = motor->angleRevision;
+                motor->UpdateAngle();
+                uint32_t t_wait = HAL_GetTick();
+                while (motor->angleRevision == revBefore && (HAL_GetTick() - t_wait) < 20)
+                    osDelay(1);
+                bool got = (motor->angleRevision != revBefore);
+                float deg = motor->angle;
+
+                // 顺便问一次电流（震动体现在电流纹波上，位置编码器看不见）
+                uint32_t curRevBefore = motor->currentRevision;
+                motor->UpdateCurrent();
+                t_wait = HAL_GetTick();
+                while (motor->currentRevision == curRevBefore && (HAL_GetTick() - t_wait) < 20)
+                    osDelay(1);
+                float cur = (motor->currentRevision != curRevBefore) ? motor->lastCurrent : 0.0f;
+
+                printf("T,%lu,%d,%.4f,%.4f\r\n", HAL_GetTick() - t_start, got ? 1 : 0, deg, cur);
             }
-            g_can_rx_verbose = prevVerbose;
+            g_can_rx_verbose = prevVerbose;    // 恢复日志
             Respond(_responseChannel, "trace end\r\n");
         } else if (s.find("GETJPOS_LIVE") != std::string::npos)
         {
+            // 单播给目标节点问一次角度，阻塞等回包，再答。解决 #GETJPOS 读缓存。
             uint32_t node = 0;
             sscanf(_cmd, "#GETJPOS_LIVE %lu", &node);
             if (node < 1 || node > 6) node = 5;
-            CtrlStepMotor* motor = dummy.motorJ[node];
-            volatile uint32_t& received = motor->jointRevision;
-            const uint32_t before = received;
-            bool sent = motor->UpdateAngle();
-            if (sent)
-            {
-                const uint32_t deadline = HAL_GetTick() + 40;
-                while ((int32_t)(deadline - HAL_GetTick()) >= 0 && received == before)
-                    osDelay(1);
-            }
-            const bool got = sent && received != before;
-            if (got)
-                dummy.UpdateJointAnglesCallback();
-            // 旧缓存可能已经过期。超时只返回 got=0，不把它伪装成新读到的当前角度。
+
+            uint32_t revBefore = dummy.motorJ[node]->angleRevision;
+            dummy.motorJ[node]->UpdateAngle();
+            uint32_t t_wait = HAL_GetTick();
+            while (dummy.motorJ[node]->angleRevision == revBefore && (HAL_GetTick() - t_wait) < 40)
+                osDelay(1);
+            bool got = (dummy.motorJ[node]->angleRevision != revBefore);
+
             Respond(_responseChannel, "ok %d %.3f %.3f %.3f %.3f %.3f %.3f\r\n",
                     got ? 1 : 0,
-                    got ? dummy.currentJoints.a[0] : NAN, got ? dummy.currentJoints.a[1] : NAN,
-                    got ? dummy.currentJoints.a[2] : NAN, got ? dummy.currentJoints.a[3] : NAN,
-                    got ? dummy.currentJoints.a[4] : NAN, got ? dummy.currentJoints.a[5] : NAN);
+                    dummy.currentJoints.a[0], dummy.currentJoints.a[1],
+                    dummy.currentJoints.a[2], dummy.currentJoints.a[3],
+                    dummy.currentJoints.a[4], dummy.currentJoints.a[5]);
         } else if (s.find("GETJPOS") != std::string::npos)
         {
             Respond(_responseChannel, "ok %.2f %.2f %.2f %.2f %.2f %.2f\r\n",
@@ -472,7 +456,7 @@ void OnUart1AsciiCmd(const char* _cmd, size_t _len, StreamSink &_responseChannel
             sscanf(_cmd, "#SET_ANGLE %lu %f", &node, &angle);
             if (node >= 1 && node <= 6) {
                 dummy.motorJ[node]->SetAngle(angle);
-                Respond(_responseChannel, "%s MOTOR[%lu] ANGLE[%f]\r\n", dummy.motorJ[node]->lastCommandResult == CAN_TX_QUEUED ? "ok SET" : "error tx SET", node, angle);
+                Respond(_responseChannel, "ok SET MOTOR[%lu] ANGLE[%f]\r\n", node, angle);
             } else {
                 Respond(_responseChannel, "error MOTOR[%lu] invalid\r\n", node);
             }
@@ -525,6 +509,7 @@ void OnUart1AsciiCmd(const char* _cmd, size_t _len, StreamSink &_responseChannel
                 Respond(_responseChannel, "error node [%lu]\r\n", node);
         } else if (s.find("STATUS") != std::string::npos)
         {
+            dummy.RefreshOnlineAngles();
             uint32_t now = HAL_GetTick();
             Respond(_responseChannel,
                     "ok M1:%s(%lums) M2:%s(%lums) M3:%s(%lums) "

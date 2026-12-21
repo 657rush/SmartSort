@@ -31,25 +31,10 @@
 #include <stm32f4xx_hal.h>
 #include <cmsis_os.h>
 #include "interface_can.hpp"
-#include "task.h"
-#include <cstring>
 
 // CAN TX 健壮性配置
-#define CAN_TX_QUEUE_TIMEOUT_MS 100  // 与旧 tx_mutex 的等待上限相同
-#define CAN_TX_ACK_TIMEOUT_MS   50   // 覆盖一次在途帧在 AutoRetransmission 下的 TXOK 等待
-
-struct CanTxRequest
-{
-    CAN_TxHeaderTypeDef header;
-    uint8_t data[8];
-};
-
-static constexpr uint32_t CAN_TX_REQUEST = 1U << 0;
-static constexpr uint32_t CAN_TX_DONE = 1U << 1;
-static constexpr uint32_t CAN_TX_PRIORITY = 1U << 2;
-static CanTxRequest txRequest;  // 由 tx_mutex 串行访问
-static osThreadId_t txTask;
-static volatile bool txArmed = false;
+#define CAN_TX_TIMEOUT_MS   50    // 单帧信号量等待超时（ms）
+#define CAN_TX_MAX_RETRY    3     // 失败重试次数
 
 // 在can.c中定义的外部CAN句柄
 extern CAN_HandleTypeDef hcan1;
@@ -108,8 +93,8 @@ bool StartCanServer(CAN_TypeDef* hcan)
 //    ctxs->serial_number = serialNumber;
     osSemaphoreDef(sem_send_heartbeat);
     ctxs->sem_send_heartbeat = osSemaphoreNew(1, 0, osSemaphore(sem_send_heartbeat));
-    if (hcan == CAN1 && !txArmed)
-        return false;
+    if (!ctxs->tx_mutex)
+        ctxs->tx_mutex = osMutexNew(nullptr);
 
     //// 配置CAN过滤器
     // 过滤器组0：接收所有消息（ID和掩码均为0，即不过滤）
@@ -149,27 +134,21 @@ bool StartCanServer(CAN_TypeDef* hcan)
     return true;
 }
 
-extern "C" bool CanStartTransmit(void)
-{
-    if (!txArmed)
-    {
-        can1Ctx.tx_mutex = osMutexNew(nullptr);
-        txArmed = can1Ctx.tx_mutex != nullptr;
-    }
-    return txArmed;
-}
-
-/** @brief 只记录 CAN1 锁定邮箱上的最终完成或失败位，不切任务。 */
+/**
+ * @brief CAN发送完成回调处理
+ *
+ * 当某个邮箱发送完成时，释放对应CAN总线的发送信号量。
+ *
+ * @param hcan CAN HAL句柄
+ * @param mailbox_idx 邮箱编号
+ */
 void tx_complete_callback(CAN_HandleTypeDef* hcan, uint8_t mailbox_idx)
 {
+    (void) mailbox_idx;
     CAN_context* ctx = get_can_ctx(hcan);
-    const uint8_t bit = static_cast<uint8_t>(1U << mailbox_idx);
-    // 老 HAL 在清 RQCP 之前调用此函数，所以硬件 RQCP 是锁存位且回调比清位先到。
-    // 只认 tx_pending 持有的 RQCP+最终结果，不给别的总线、未完成的事务发通行证。
-    if (!txArmed || hcan != &hcan1 || mailbox_idx > 2 || !(ctx->tx_pending & bit))
+    if (!ctx)
         return;
-    // 不通过回调完成判定：HAL 在回调返回后才清 RQCP；任务轮询直接读真实硬件结果。
-    ctx->tx_done |= bit;
+    ctx->TxMailboxCompleteCallbackCnt++;
 }
 
 /**
@@ -182,8 +161,11 @@ void tx_complete_callback(CAN_HandleTypeDef* hcan, uint8_t mailbox_idx)
  */
 void tx_aborted_callback(CAN_HandleTypeDef* hcan, uint8_t mailbox_idx)
 {
-    (void)hcan;
-    (void)mailbox_idx;
+    (void) mailbox_idx;
+    CAN_context* ctx = get_can_ctx(hcan);
+    if (!ctx)
+        return;
+    ctx->TxMailboxAbortCallbackCnt++;
 }
 
 // ====== HAL CAN发送邮箱完成回调函数 ======
@@ -283,147 +265,61 @@ void HAL_CAN_ErrorCallback(CAN_HandleTypeDef* hcan)
 /**
  * @brief 通过CAN总线发送消息
  *
- * 一个 CAN 发送任务独占提交结果，互斥锁让协议调用者逐帧等待。
- * 只有 tx_pending 标出的邮箱可被消费；超时后先收尾旧帧，绝不 abort 未知帧。
- * 返回 TXOK 不表示驱动器执行业务配置，业务回包才可证明已接收。
- * shortcut: 持续 Bus-Off/无 ACK 时当前帧可超时，后续帧会等待，不能当成功。
+ * 使用互斥锁 + 硬件空闲邮箱轮询 + 超时 AbortTxRequest 重试，
+ * 彻底消除 TX 信号量永久泄漏导致的死锁。
  *
  * @param canCtx CAN上下文
  * @param txData 发送数据缓冲区
  * @param txHeader CAN发送帧头
  */
-CanTxResult CanSendMessage(CAN_context* canCtx, const uint8_t* txData,
-                          const CAN_TxHeaderTypeDef* txHeader)
+void CanSendMessage(CAN_context* canCtx, uint8_t* txData, CAN_TxHeaderTypeDef* txHeader)
 {
-    CAN_context* ctx = &can1Ctx;
-    // 只采用协议调用任务的同步结果；CAN ISR 不可调用此等待 API。
-    if (canCtx != ctx || !canCtx->handle || !txData || !txHeader || !txArmed || !txTask ||
-        txHeader->DLC != 8 || osKernelGetState() != osKernelRunning || txTask == osThreadGetId())
-    {
-        if (canCtx == ctx)
-            ctx->unexpected_errors++;
-        return CAN_TX_ERROR;
-    }
-    if (osMutexAcquire(ctx->tx_mutex, CAN_TX_QUEUE_TIMEOUT_MS) != osOK)
-    {
-        ctx->tx_timeout_cnt++;
-        return CAN_TX_TX_TIMEOUT;
-    }
-    CAN_context& bus = *ctx;
-    if (bus.handle->Instance != CAN1 || bus.handle->State != HAL_CAN_STATE_LISTENING)
-    {
-        bus.tx_timeout_cnt++;
-        osMutexRelease(bus.tx_mutex);
-        return CAN_TX_TX_TIMEOUT;
-    }
-    txRequest.header = *txHeader;
-    memcpy(txRequest.data, txData, sizeof(txRequest.data));
-    bus.tx_result = CAN_TX_TX_TIMEOUT;  // 发送任务未取走时也不含糊确定结果。
-    // 运动/查询共用一个发送任务；配置可指定低优先级命令（急停优先关断）。
-    const bool priority = txHeader->StdId == 0x7F0;  // 广播全失能：允许越过当前帧的阻塞排队
-    const uint32_t request = CAN_TX_REQUEST | (priority ? CAN_TX_PRIORITY : 0U);
-    osThreadFlagsSet(txTask, request);
-    uint32_t ready = osThreadFlagsWait(CAN_TX_DONE, osFlagsWaitAny, osWaitForever);
-    if (ready != CAN_TX_DONE)
-        bus.unexpected_errors++;
-    const CanTxResult result = bus.tx_result;
-    osMutexRelease(bus.tx_mutex);
-    return result;
-}
+    if (!canCtx || !canCtx->handle || !txData || !txHeader)
+        return;
 
-static CanTxResult tx_poll_result(CAN_context* ctx, uint8_t slot)
-{
-    const uint32_t reqBit = CAN_TSR_RQCP0 << (slot * 8U);
-    const uint32_t okBit = CAN_TSR_TXOK0 << (slot * 8U);
-    const uint32_t tmeBit = CAN_TSR_TME0 << slot;
-    uint32_t saved = __get_PRIMASK();
-    __disable_irq();
-    const uint32_t flags = ctx->handle->Instance->TSR;
-    CanTxResult result = CAN_TX_ACK_TIMEOUT;
-    if (ctx->tx_pending)
+    if (canCtx->tx_mutex != nullptr)
     {
-        if (flags & reqBit)
+        if (osMutexAcquire(canCtx->tx_mutex, 100) != osOK)
         {
-            ctx->tx_pending = 0;
-            const bool txok = (flags & okBit) && (flags & tmeBit);
-            ctx->handle->Instance->TSR = reqBit;  // 本任务已验证持有该邮箱位。
-            const uint32_t errBit = (CAN_TSR_TERR0 | CAN_TSR_ALST0) << (slot * 8U);
-            if (flags & errBit)
-                ctx->TxMailboxAbortCallbackCnt++;
-            if (txok)
-                ctx->TxMailboxCompleteCallbackCnt++;
-            else
-                ctx->unexpected_errors++;
-            ctx->tx_result = txok ? CAN_TX_QUEUED : CAN_TX_ERROR;
+            canCtx->tx_timeout_cnt++;
+            return;
         }
     }
-    result = ctx->tx_result;
-    __set_PRIMASK(saved);
-    return result;
-}
 
-void CanServiceTransmit(void* argument)
-{
-    (void)argument;
-    txTask = osThreadGetId();
-    CAN_context* ctx = &can1Ctx;
-    static constexpr uint32_t kMailboxBits[3] = {CAN_TX_MAILBOX0, CAN_TX_MAILBOX1, CAN_TX_MAILBOX2};
-    for (;;)
+    for (int retry = 0; retry < CAN_TX_MAX_RETRY; retry++)
     {
-        uint32_t event = osThreadFlagsWait(CAN_TX_REQUEST, osFlagsWaitAny, osWaitForever);
-        if (event != CAN_TX_REQUEST)
-            continue;  // osThreadFlagsWait 已清 REQUEST，同时保留其它通知位。
-        // 串行持锁调用；本次 REQUEST 已消费。错误可从硬件 RQCP/FSR 复查，未见成功不发 DONE。
-        if (!ctx->handle || ctx->handle->Instance != CAN1 || ctx->handle->State != HAL_CAN_STATE_LISTENING)
+        uint32_t start = HAL_GetTick();
+        while (HAL_CAN_GetTxMailboxesFreeLevel(canCtx->handle) == 0)
         {
-            ctx->tx_result = CAN_TX_ERROR;
-            osThreadFlagsSet(txTask, CAN_TX_DONE);
+            if ((HAL_GetTick() - start) >= CAN_TX_TIMEOUT_MS)
+                break;
+            osDelay(1);
+        }
+
+        if (HAL_CAN_GetTxMailboxesFreeLevel(canCtx->handle) == 0)
+        {
+            HAL_CAN_AbortTxRequest(canCtx->handle,
+                                   CAN_TX_MAILBOX0 | CAN_TX_MAILBOX1 | CAN_TX_MAILBOX2);
+            canCtx->tx_timeout_cnt++;
+            osDelay(2);
             continue;
         }
-        if (ctx->tx_pending)
-        {
-            if (tx_poll_result(ctx, ctx->tx_slot) == CAN_TX_QUEUED)
-                ctx->tx_late_ok_cnt++;
-            ctx->tx_result = CAN_TX_ERROR;
-        }
+
         uint32_t mailbox = 0;
-        ctx->tx_done = 0;
-        if (!ctx->tx_pending && HAL_CAN_GetTxMailboxesFreeLevel(ctx->handle) > 0 &&
-            HAL_CAN_AddTxMessage(ctx->handle, &txRequest.header, txRequest.data, &mailbox) == HAL_OK)
+        if (HAL_CAN_AddTxMessage(canCtx->handle, txHeader, txData, &mailbox) == HAL_OK)
         {
-            const unsigned slot = mailbox == kMailboxBits[0] ? 0 : mailbox == kMailboxBits[1] ? 1 : 2;
-            ctx->tx_slot = slot;
-            ctx->tx_pending = static_cast<uint8_t>(1U << slot);
-            ctx->tx_msg_cnt++;
+            canCtx->last_heartbeat_mailbox = mailbox;
+            canCtx->tx_msg_cnt++;
+            if (canCtx->tx_mutex != nullptr)
+                osMutexRelease(canCtx->tx_mutex);
+            return;
         }
-        const uint32_t started = HAL_GetTick();
-        while (ctx->tx_pending && (int32_t)(HAL_GetTick() - started) < CAN_TX_ACK_TIMEOUT_MS)
-        {
-            if (tx_poll_result(ctx, ctx->tx_slot) == CAN_TX_QUEUED)
-                break;
-            if (!ctx->tx_pending)
-                break;
-            if (ctx->tx_pending) osDelay(1);
-        }
-        if (ctx->tx_pending)
-        {
-            ctx->tx_ack_timeout_cnt++;
-            ctx->tx_result = CAN_TX_TX_TIMEOUT;
-        }
-        if (ctx->tx_result == CAN_TX_ERROR)
-            ctx->tx_timeout_cnt++;
-        ctx->tx_done = 0;
-        osThreadFlagsSet(txTask, CAN_TX_DONE);
-        while (ctx->tx_pending)
-        {
-            const CanTxResult late = tx_poll_result(ctx, ctx->tx_slot);
-            if (!ctx->tx_pending)
-            {
-                if (late == CAN_TX_QUEUED)
-                    ctx->tx_late_ok_cnt++;
-                break;
-            }
-            if (ctx->tx_pending) osDelay(1);
-        }
+
+        osDelay(2);
     }
+
+    canCtx->unexpected_errors++;
+    if (canCtx->tx_mutex != nullptr)
+        osMutexRelease(canCtx->tx_mutex);
 }
+

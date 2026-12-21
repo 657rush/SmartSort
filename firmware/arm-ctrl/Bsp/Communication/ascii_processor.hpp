@@ -76,10 +76,13 @@ void OnUart5AsciiCmd(const char* _cmd, size_t _len, StreamSink& _responseChannel
 template<typename ... TArgs>
 void Respond(StreamSink &output , const char *fmt, TArgs &&... args)
 {
-    char response[64];
-    size_t len = snprintf(response, sizeof(response), fmt, std::forward<TArgs>(args)...);
+    char response[256];
+    int n = snprintf(response, sizeof(response), fmt, std::forward<TArgs>(args)...);
+    if (n <= 0) return;
+    size_t len = (static_cast<size_t>(n) >= sizeof(response))
+                     ? (sizeof(response) - 1)
+                     : static_cast<size_t>(n);
     output.process_bytes((uint8_t *) response, len, nullptr);
-//    output.process_bytes((const uint8_t *) "\r\n", 2, nullptr);
 }
 
 

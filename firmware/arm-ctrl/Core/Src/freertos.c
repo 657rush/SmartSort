@@ -25,8 +25,7 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-extern void CanStartTransmit(void);  // C ABI，初始化早于 USB/协议任务。
-extern void Main(void);
+#include "common_inc.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -121,7 +120,6 @@ void MX_FREERTOS_Init(void) {
     // CAN1 RX 信号量：收到 0x23 角度回包时 release，供 #GETJPOS_LIVE 同步等待
     osSemaphoreDef(sem_can1_rx);
     sem_can1_rx = osSemaphoreNew(1, 0, osSemaphore(sem_can1_rx));
-    CanStartTransmit();  // 必须在发布 CmdDispatch 任务前初始化私有发送队列
 
   /* USER CODE END RTOS_SEMAPHORES */
 
@@ -170,3 +168,4 @@ void StartDefaultTask(void *argument)
 /* USER CODE BEGIN Application */
 
 /* USER CODE END Application */
+

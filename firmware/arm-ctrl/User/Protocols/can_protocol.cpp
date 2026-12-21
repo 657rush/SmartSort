@@ -7,7 +7,6 @@ extern DummyRobot dummy;
 // CAN 收到帧时是否打印调试日志。默认关闭以防 ISR 阻塞，需要时再开启。
 volatile bool g_can_rx_verbose = false;
 
-
 void OnCanMessage(CAN_context* canCtx, CAN_RxHeaderTypeDef* rxHeader, uint8_t* data)
 {
     // Common CAN message callback, uses ID 32~0x7FF.
@@ -23,7 +22,7 @@ void OnCanMessage(CAN_context* canCtx, CAN_RxHeaderTypeDef* rxHeader, uint8_t* d
 
         // 调试打印：显示接收到的CAN消息（默认关闭，避免在 ISR 中阻塞）
         extern volatile bool g_can_rx_verbose;
-        if (g_can_rx_verbose && rxHeader->DLC == 8)
+        if (g_can_rx_verbose)
             printf("[CAN-RX] id=%d cmd=0x%02X dlc=%d data=%02X%02X%02X%02X%02X%02X%02X%02X\r\n",
                    id, cmd, rxHeader->DLC,
                    data[0], data[1], data[2], data[3],
@@ -38,6 +37,8 @@ void OnCanMessage(CAN_context* canCtx, CAN_RxHeaderTypeDef* rxHeader, uint8_t* d
                     break;
                 float cur = 0.0f;
                 memcpy(&cur, data, sizeof(float));
+                if (!isfinite(cur))
+                    break;
                 dummy.motorJ[id]->lastCurrent = cur;
                 dummy.motorJ[id]->currentRevision++;
                 break;
@@ -50,17 +51,16 @@ void OnCanMessage(CAN_context* canCtx, CAN_RxHeaderTypeDef* rxHeader, uint8_t* d
                 memcpy(&ang, data, sizeof(float));
                 if (!isfinite(ang))
                     break;
-                // 该老固件只回 FINISH=1，不区分运行/堵转/失能，不用它判定到位。
-                // 真实回包按节点递增序号，等待方不依赖全局信号量认领别的轴。
-                dummy.motorJ[id]->rawPos = ang;
+                dummy.motorJ[id]->UpdateAngleCallback(ang, data[4]);
                 dummy.motorJ[id]->lastRxTick = HAL_GetTick();
                 dummy.motorJ[id]->isOnline   = true;
-                dummy.motorJ[id]->jointRevision++;
+                dummy.UpdateJointAnglesCallback();
+                dummy.motorJ[id]->angleRevision++;
                 break;
             }
             case 0x25:
             {
-                if (rxHeader->DLC < 6)
+                if (rxHeader->DLC < 4)
                     break;
                 uint32_t temp = 0;
                 memcpy(&temp, data, sizeof(uint32_t));

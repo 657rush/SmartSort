@@ -20,7 +20,7 @@ SmartSort/
 ### 文档索引
 
 - [系统功能与架构设计文档](docs/系统功能与架构设计文档.md)
-- [主控串口命令手册（v1.4 待验证版）](docs/主控串口命令手册.md) ← 日常调试、零点标定与 `#CAN_STAT` 诊断速查
+- [主控串口命令手册（v1.3.2 主线版）](docs/主控串口命令手册.md) ← 日常调试、零点标定与 `#CAN_STAT` 诊断速查
 
 ## 主控固件（`firmware/arm-ctrl/`）
 
@@ -37,13 +37,13 @@ D:\software\STM32CubeCLT_1.22.0\STM32CubeProgrammer\bin\STM32_Programmer_CLI.exe
   -c port=SWD mode=normal -w build/robot_arm_ctrl.hex -v -rst
 ```
 
-### v1.4 待验证主控命令（TXOK 不等于执行成功）（USART1 115200，需带 `\r\n`）
+### v1.0 ~ v1.3.2 主线常用新增命令（USART1 115200，需带 `\r\n`）
 
 | 命令 | 说明 |
 |---|---|
 | `#APPLY_HOME <0\|1..6>` | 将当前机械位置写入驱动板零点偏移并保存至 Flash（`0` 广播在线轴；使能/失能态均可用） |
 | `#REBOOT` | 通过 CAN 广播重启驱动板并复位主控芯片（设零点后使多圈状态清零生效） |
-| `#CAN_STAT` | CAN1 逐帧 TXOK、超时/迟到统计与硬件 `TEC/REC`（框内确认不等同设备已执行） |
+| `#CAN_STAT` | 查看 CAN1 收发、超时、Bus-Off、溢出统计及硬件 `TEC/REC` 错误计数（使能/失能态均可用） |
 | `!HOME` / `!RESET` | 非阻塞慢速安全移动至 L 形零位 `(0,0,90,0,0,0)` / 折叠态 `(0,-73,180,0,0,0)`（随时可 `!STOP`） |
 
 > 完整命令清单、6 轴实测参数（减速比 `50/50/50/50/50/1`、拨码开关、两套角度坐标系）详见 [主控串口命令手册](docs/主控串口命令手册.md)。
@@ -52,7 +52,7 @@ D:\software\STM32CubeCLT_1.22.0\STM32CubeProgrammer\bin\STM32_Programmer_CLI.exe
 
 1. **断电手动摆姿**：将机械臂手动摆至折叠休眠态 `REST_POSE (0, -73, 180, 0, 0, 0)`（大臂后仰 -73° 靠稳，小臂折叠平趴在上方，J1/J4/J5/J6 居中）。
 2. **上电**：接通 24V 电源（无需 `!START`，电机保持断力自由状态；如需确认在线节点可等待启动日志或先看串口输出）。
-3. **写零点**：串口发送 `#APPLY_HOME 0`，确认返回 `ok APPLY_HOME ALL (.../6 confirmed)`（仅 TXOK，不等同于已写入）。
+3. **写零点**：串口发送 `#APPLY_HOME 0`，确认返回 `ok APPLY_HOME ALL (.../6 online) saved`。
 4. **重启生效**：串口发送 `#REBOOT`（或手动断电重启一次），完成零点标定。
 
 ## 仿真环境（`sim/`）

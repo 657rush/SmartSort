@@ -3,8 +3,6 @@
 #include "time_utils.h"
 #include "dummy_robot.h"
 
-void CanServiceTransmit(void* argument);
-
 // On-board Screen, can choose from hi2c2 or hi2c0(soft i2c)
 SSD1306 oled(&hi2c0);
 // On-board Sensor, used hi2c1
@@ -151,21 +149,8 @@ void Main(void)
     printf("[Main] Waiting 800ms for motor boot...\r\n");
     osDelay(800);
 
-    const osThreadAttr_t txTaskAttributes = {
-        .name = "CanTx",
-        .stack_size = 1000,
-        .priority = osPriorityNormal,  // 与协议任务同级，互锁不会造成优先级反转
-    };
-    osThreadId_t canTxTask = osThreadNew(CanServiceTransmit, nullptr, &txTaskAttributes);
-    printf("[Main] CanTx created: %s\r\n", canTxTask ? "OK" : "FAILED");
-    if (!canTxTask)
-    {
-        printf("[Main] ERROR: CAN transmit service not running\r\n");
-        return;
-    }
-
     // Init Robot (内部会 DiscoverMotors + 设置默认模式/速度)
-    dummy.Init();  // 发送服务先于 Discover/配置命令启动
+    dummy.Init();
 
     // Init IMU.
     do

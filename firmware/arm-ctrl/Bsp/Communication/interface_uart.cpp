@@ -17,7 +17,7 @@
 #include "freertos_inc.h"
 
 /** @brief UART发送缓冲区大小 */
-#define UART_TX_BUFFER_SIZE 64
+#define UART_TX_BUFFER_SIZE 256
 
 /** @brief UART接收缓冲区大小（DMA环形缓冲区）
  *  原来是 64，但通信任务每 1ms 才轮询一次 DMA 指针（osDelay(1)）。
@@ -88,7 +88,6 @@ public:
             }
             // 发送数据块
             memcpy(tx_buf_, buffer, chunk);
-            printf("[UART1-TX] Sending %lu bytes...\r\n", (unsigned long)chunk);
             if (HAL_UART_Transmit_DMA(&huart1, tx_buf_, chunk) != HAL_OK)
             {
                 printf("[UART1-TX] DMA start failed! gState=%d, ErrorCode=%lu\r\n", huart1.gState, huart1.ErrorCode);
