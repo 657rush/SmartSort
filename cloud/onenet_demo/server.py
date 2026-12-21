@@ -155,17 +155,24 @@ _cmd_logs: Deque[Dict[str, Any]] = deque(maxlen=30)
 
 
 def _append_log(action: str, params: Dict[str, Any], result: Dict[str, Any]) -> Dict[str, Any]:
+    resp = result.get("response") or {}
+    resp_data = resp.get("data")
+    device_msg = resp_data.get("msg") if isinstance(resp_data, dict) else ""
+    if not device_msg:
+        props = result.get("properties") or {}
+        device_msg = props.get("last_reply") or ""
+    message = (
+        str(device_msg or resp.get("msg") or "ok")
+        if result.get("ok")
+        else str(result.get("error") or "failed")
+    )
     entry = {
         "time": time.strftime("%H:%M:%S"),
         "action": action,
         "params": params,
         "ok": bool(result.get("ok")),
         "mode": result.get("mode", onenet.mode),
-        "message": (
-            result.get("response", {}).get("msg", "ok")
-            if result.get("ok")
-            else result.get("error", "failed")
-        ),
+        "message": message,
     }
     with _log_lock:
         _cmd_logs.appendleft(entry)

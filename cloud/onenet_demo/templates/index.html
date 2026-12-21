@@ -41,8 +41,7 @@
   }
 
   button:focus-visible,
-  input:focus-visible,
-  .joint-cell:focus-visible{
+  input:focus-visible{
     outline:2px solid var(--accent);
     outline-offset:1px;
   }
@@ -122,12 +121,12 @@
     flex-shrink:0;
   }
 
-  /* Main split workspace */
+  /* Compact 44% video+log left / 56% controls right */
   .workspace{
     flex:1;
     min-height:0;
     display:grid;
-    grid-template-columns:minmax(0, 1fr) 370px;
+    grid-template-columns:minmax(360px, 560px) minmax(0, 1fr);
     gap:10px;
   }
 
@@ -139,6 +138,10 @@
     gap:10px;
   }
 
+  .col-right{
+    overflow-y:auto;
+  }
+
   .panel{
     background:var(--panel);
     border:1px solid var(--border);
@@ -146,38 +149,37 @@
     min-height:0;
   }
 
-  /* Video viewport — single source of video telemetry */
+  /* Exact 4:3 compact viewport, no black sidebars */
   .viewport{
-    flex:1;
-    min-height:220px;
+    flex-shrink:0;
+    width:100%;
+    aspect-ratio:4 / 3;
+    max-height:54vh;
     position:relative;
     background:#090B0E;
     border:1px solid var(--border);
     border-radius:6px;
     overflow:hidden;
-    display:flex;
-    align-items:center;
-    justify-content:center;
   }
 
   .viewport img{
     width:100%;
     height:100%;
-    object-fit:contain;
+    object-fit:cover;
     display:block;
   }
 
   .hud{
     position:absolute;
-    top:10px;
-    left:10px;
+    top:8px;
+    left:8px;
     display:inline-flex;
     align-items:center;
     gap:8px;
-    padding:5px 10px;
+    padding:4px 9px;
     border-radius:5px;
     background:rgba(17,19,24,0.82);
-    border:1px solid rgba(255,255,255,0.12);
+    border:1px solid rgba(255,255,255,0.14);
     font-size:12px;
     font-weight:600;
     color:var(--ink);
@@ -204,214 +206,10 @@
   .hud-warn{color:#FCD34D}
   .hud-err{color:#FCA5A5}
 
-  /* Compact bottom joint strip on left */
-  .joints-panel{
-    flex-shrink:0;
-    padding:8px;
-    display:flex;
-    flex-direction:column;
-    gap:8px;
-  }
-
-  .joint-row{
-    display:grid;
-    grid-template-columns:repeat(6, minmax(0, 1fr));
-    gap:6px;
-  }
-
-  .joint-cell{
-    background:var(--panel-2);
-    border:1px solid var(--border);
-    border-radius:5px;
-    padding:6px 8px;
-    text-align:left;
-    cursor:pointer;
-    transition:border-color 120ms ease, background-color 120ms ease;
-  }
-  .joint-cell:hover{border-color:var(--border-hi)}
-  .joint-cell.active{
-    border-color:var(--accent);
-    background:#172544;
-  }
-
-  .joint-lbl{
-    font-size:11px;
-    color:var(--muted);
-    white-space:nowrap;
-  }
-  .joint-cell.active .joint-lbl{color:#93C5FD}
-
-  .joint-val{
-    font-size:16px;
-    font-weight:700;
-    color:var(--ink);
-    margin-top:1px;
-  }
-
-  .status-line{
-    display:flex;
-    align-items:center;
-    gap:12px;
-    font-size:12px;
-    color:var(--muted);
-    padding:0 2px;
-    min-width:0;
-  }
-
-  .status-line span{
-    white-space:nowrap;
-    flex-shrink:0;
-  }
-
-  .status-line strong{
-    color:var(--ink);
-    font-weight:600;
-  }
-
-  .reply-ellip{
-    flex:1;
-    min-width:0;
-    overflow:hidden;
-    text-overflow:ellipsis;
-    white-space:nowrap;
-  }
-
-  /* Right control dock */
-  .ctrl-block{
-    flex-shrink:0;
-    padding:10px;
-    display:flex;
-    flex-direction:column;
-    gap:8px;
-  }
-
-  .block-head{
-    display:flex;
-    align-items:center;
-    justify-content:space-between;
-    font-size:12px;
-    font-weight:600;
-    color:var(--muted);
-  }
-
-  .block-head strong{
-    color:var(--ink);
-    font-weight:700;
-  }
-
-  /* Buttons */
-  .btn{
-    display:inline-flex;
-    align-items:center;
-    justify-content:center;
-    height:34px;
-    padding:0 10px;
-    border-radius:5px;
-    border:1px solid var(--border-hi);
-    background:var(--panel-2);
-    color:var(--ink);
-    font-size:13px;
-    font-weight:600;
-    cursor:pointer;
-    transition:background-color 120ms ease, border-color 120ms ease;
-    white-space:nowrap;
-  }
-  .btn:hover{background:#2B313F}
-  .btn:active{transform:translateY(1px)}
-  .btn-sm{height:28px;padding:0 9px;font-size:12px}
-
-  .btn-enable{
-    height:46px;
-    background:var(--ok);
-    border-color:var(--ok);
-    color:#FFFFFF;
-    font-size:15px;
-    font-weight:700;
-  }
-  .btn-enable:hover{background:var(--ok-hi);border-color:var(--ok-hi)}
-
-  .btn-estop{
-    height:46px;
-    background:var(--estop);
-    border-color:var(--estop);
-    color:#FFFFFF;
-    font-size:15px;
-    font-weight:700;
-  }
-  .btn-estop:hover{background:var(--estop-hi);border-color:var(--estop-hi)}
-
-  .btn-accent{
-    background:var(--accent);
-    border-color:var(--accent);
-    color:#FFFFFF;
-  }
-  .btn-accent:hover{background:var(--accent-hi);border-color:var(--accent-hi)}
-
-  .grid-2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
-  .grid-3{display:grid;grid-template-columns:repeat(3, 1fr);gap:6px}
-
-  .toast{
-    font-size:12px;
-    min-height:16px;
-    color:var(--muted);
-    overflow:hidden;
-    text-overflow:ellipsis;
-    white-space:nowrap;
-  }
-  .toast.ok{color:#86EFAC}
-  .toast.err{color:#FCA5A5}
-
-  /* Jog row */
-  .jog-line{
-    display:flex;
-    align-items:center;
-    gap:8px;
-  }
-
-  .jog-slider{
-    flex:1;
-    min-width:0;
-    accent-color:var(--accent);
-    cursor:pointer;
-  }
-
-  .field{
-    height:34px;
-    padding:0 8px;
-    border-radius:5px;
-    border:1px solid var(--border-hi);
-    background:var(--bg);
-    color:var(--ink);
-    font-size:13px;
-  }
-
-  .angle-box{
-    width:74px;
-    text-align:right;
-  }
-
-  .step-line{
-    display:grid;
-    grid-template-columns:repeat(5, 1fr) 68px;
-    gap:5px;
-  }
-
-  .mode-btn.active{
-    background:var(--accent);
-    border-color:var(--accent);
-    color:#FFFFFF;
-  }
-
-  .raw-line{
-    display:flex;
-    gap:6px;
-  }
-  .raw-line .field{flex:1;min-width:0}
-
-  /* Log panel eats remaining vertical height */
+  /* Log panel sits cleanly under compact video */
   .log-panel{
     flex:1;
-    min-height:96px;
+    min-height:110px;
     padding:10px;
     display:flex;
     flex-direction:column;
@@ -441,25 +239,214 @@
   .log-err{color:#FCA5A5;font-weight:600;margin-right:6px}
   .log-empty{color:var(--muted);padding:8px 0;text-align:center}
 
-  /* Subtle dark scrollbar */
-  .log-list::-webkit-scrollbar{width:6px}
-  .log-list::-webkit-scrollbar-track{background:transparent}
-  .log-list::-webkit-scrollbar-thumb{background:var(--border-hi);border-radius:3px}
+  /* Right control dock */
+  .ctrl-block{
+    flex-shrink:0;
+    padding:12px;
+    display:flex;
+    flex-direction:column;
+    gap:10px;
+  }
 
-  /* Mobile fallback: normal scrolling vertical layout */
+  .block-head{
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+    font-size:12px;
+    font-weight:600;
+    color:var(--muted);
+  }
+
+  .block-head strong{
+    color:#93C5FD;
+    font-weight:700;
+  }
+
+  /* Buttons */
+  .btn{
+    display:inline-flex;
+    align-items:center;
+    justify-content:center;
+    height:36px;
+    padding:0 12px;
+    border-radius:5px;
+    border:1px solid var(--border-hi);
+    background:var(--panel-2);
+    color:var(--ink);
+    font-size:13px;
+    font-weight:600;
+    cursor:pointer;
+    transition:background-color 120ms ease, border-color 120ms ease;
+    white-space:nowrap;
+  }
+  .btn:hover{background:#2B313F}
+  .btn:active{transform:translateY(1px)}
+  .btn-sm{height:28px;padding:0 9px;font-size:12px}
+
+  .btn-enable{
+    height:50px;
+    background:var(--ok);
+    border-color:var(--ok);
+    color:#FFFFFF;
+    font-size:16px;
+    font-weight:700;
+  }
+  .btn-enable:hover{background:var(--ok-hi);border-color:var(--ok-hi)}
+
+  .btn-estop{
+    height:50px;
+    background:var(--estop);
+    border-color:var(--estop);
+    color:#FFFFFF;
+    font-size:16px;
+    font-weight:700;
+  }
+  .btn-estop:hover{background:var(--estop-hi);border-color:var(--estop-hi)}
+
+  .btn-accent{
+    background:var(--accent);
+    border-color:var(--accent);
+    color:#FFFFFF;
+  }
+  .btn-accent:hover{background:var(--accent-hi);border-color:var(--accent-hi)}
+
+  .grid-2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .grid-3{display:grid;grid-template-columns:repeat(3, 1fr);gap:8px}
+
+  .status-box{
+    display:flex;
+    flex-direction:column;
+    gap:4px;
+    padding-top:8px;
+    border-top:1px solid var(--border);
+    font-size:12px;
+    color:var(--muted);
+  }
+  .status-top{
+    display:flex;
+    flex-wrap:wrap;
+    gap:6px 16px;
+  }
+  .status-box strong{
+    color:var(--ink);
+    font-weight:600;
+  }
+
+  .toast{
+    font-size:12px;
+    min-height:16px;
+    color:var(--muted);
+  }
+  .toast.ok{color:#86EFAC}
+  .toast.err{color:#FCA5A5}
+
+  /* Integrated clickable J1-J6 selector + live angle */
+  .joint-grid{
+    display:grid;
+    grid-template-columns:repeat(6, minmax(0, 1fr));
+    gap:6px;
+  }
+
+  .joint-btn{
+    background:var(--panel-2);
+    border:1px solid var(--border);
+    border-radius:5px;
+    padding:8px 6px;
+    text-align:center;
+    cursor:pointer;
+    transition:border-color 120ms ease, background-color 120ms ease;
+  }
+  .joint-btn:hover{border-color:var(--border-hi);background:#282D3A}
+  .joint-btn.active{
+    border-color:var(--accent);
+    background:#172544;
+  }
+
+  .joint-lbl{
+    font-size:11px;
+    color:var(--muted);
+    white-space:nowrap;
+  }
+  .joint-btn.active .joint-lbl{
+    color:#93C5FD;
+    font-weight:600;
+  }
+
+  .joint-val{
+    font-size:16px;
+    font-weight:700;
+    color:var(--ink);
+    margin-top:2px;
+  }
+
+  /* Jog row */
+  .jog-line{
+    display:flex;
+    align-items:center;
+    gap:10px;
+  }
+
+  .jog-slider{
+    flex:1;
+    min-width:0;
+    accent-color:var(--accent);
+    cursor:pointer;
+  }
+
+  .field{
+    height:36px;
+    padding:0 10px;
+    border-radius:5px;
+    border:1px solid var(--border-hi);
+    background:var(--bg);
+    color:var(--ink);
+    font-size:13px;
+  }
+
+  .angle-box{
+    width:82px;
+    text-align:right;
+  }
+
+  .step-line{
+    display:grid;
+    grid-template-columns:repeat(5, 1fr) 92px;
+    gap:6px;
+  }
+
+  .mode-btn.active{
+    background:var(--accent);
+    border-color:var(--accent);
+    color:#FFFFFF;
+  }
+
+  .raw-line{
+    display:flex;
+    gap:8px;
+  }
+  .raw-line .field{flex:1;min-width:0}
+
+  .log-list::-webkit-scrollbar,
+  .col-right::-webkit-scrollbar{width:6px}
+  .log-list::-webkit-scrollbar-track,
+  .col-right::-webkit-scrollbar-track{background:transparent}
+  .log-list::-webkit-scrollbar-thumb,
+  .col-right::-webkit-scrollbar-thumb{background:var(--border-hi);border-radius:3px}
+
+  /* Mobile fallback */
   @media (max-width: 979px){
     html,body{height:auto}
     .shell{height:auto;overflow:visible;padding:8px;gap:8px}
     .topbar{height:auto;padding:8px 10px;flex-wrap:wrap}
-    .workspace{grid-template-columns:1fr;gap:8px}
-    .viewport{flex:none;aspect-ratio:4 / 3;min-height:0}
-    .joint-row{grid-template-columns:repeat(3, minmax(0, 1fr))}
-    .status-line{flex-wrap:wrap;gap:6px 12px}
+    .workspace{display:flex;flex-direction:column;gap:8px}
+    .col-right{overflow-y:visible}
+    .viewport{max-height:none}
+    .joint-grid{grid-template-columns:repeat(3, minmax(0, 1fr))}
     .btn{height:42px}
     .btn-sm{height:34px}
-    .btn-enable,.btn-estop{height:52px;font-size:16px}
+    .btn-enable,.btn-estop{height:52px}
     .step-line{grid-template-columns:repeat(5, 1fr)}
-    .step-exec{grid-column:1 / -1;height:40px}
+    .step-exec{grid-column:1 / -1;height:42px}
     .log-panel{flex:none;height:210px}
   }
 
@@ -482,7 +469,7 @@
   </header>
 
   <main class="workspace">
-    <!-- Left: Full-height live viewport + compact 6-axis strip -->
+    <!-- Left: Compact 4:3 borderless video + scrollable log -->
     <div class="col-left">
       <section class="viewport" aria-label="实时画面">
         <img id="stream-img" src="{{ video_stream_url }}" alt="实时视频画面">
@@ -496,43 +483,18 @@
         </div>
       </section>
 
-      <section class="panel joints-panel" aria-label="关节状态">
-        <div class="joint-row">
-          <button type="button" class="joint-cell active" data-node="1" onclick="selectNode(1)">
-            <div class="joint-lbl">J1 底座</div>
-            <div class="joint-val num" id="jv-1">0.0°</div>
-          </button>
-          <button type="button" class="joint-cell" data-node="2" onclick="selectNode(2)">
-            <div class="joint-lbl">J2 大臂</div>
-            <div class="joint-val num" id="jv-2">0.0°</div>
-          </button>
-          <button type="button" class="joint-cell" data-node="3" onclick="selectNode(3)">
-            <div class="joint-lbl">J3 小臂</div>
-            <div class="joint-val num" id="jv-3">0.0°</div>
-          </button>
-          <button type="button" class="joint-cell" data-node="4" onclick="selectNode(4)">
-            <div class="joint-lbl">J4 腕旋</div>
-            <div class="joint-val num" id="jv-4">0.0°</div>
-          </button>
-          <button type="button" class="joint-cell" data-node="5" onclick="selectNode(5)">
-            <div class="joint-lbl">J5 腕仰</div>
-            <div class="joint-val num" id="jv-5">0.0°</div>
-          </button>
-          <button type="button" class="joint-cell" data-node="6" onclick="selectNode(6)">
-            <div class="joint-lbl">J6 末端</div>
-            <div class="joint-val num" id="jv-6">0.0°</div>
-          </button>
+      <section class="panel log-panel" aria-label="日志">
+        <div class="block-head">
+          <span>日志</span>
+          <span id="log-count" class="num">0</span>
         </div>
-        <div class="status-line num">
-          <span>状态：<strong id="fsm-txt">--</strong></span>
-          <span>使能：<strong id="arm-enable-txt">--</strong></span>
-          <span>节点：<strong id="nodes-txt">--</strong></span>
-          <span class="reply-ellip" id="reply-wrap" title="">回包：<strong id="reply-txt">--</strong></span>
+        <div class="log-list num" id="log-box">
+          <div class="log-empty">暂无记录</div>
         </div>
       </section>
     </div>
 
-    <!-- Right: Single-screen control dock -->
+    <!-- Right: Spacious arm controls & integrated J1-J6 selector -->
     <div class="col-right">
       <section class="panel ctrl-block" aria-label="基础控制">
         <div class="grid-2">
@@ -545,28 +507,62 @@
           <button type="button" class="btn" onclick="sendCmd({action:'status'}, '查节点')">查节点</button>
         </div>
         <div id="cmd-toast" class="toast" role="status" aria-live="polite"></div>
+        <div class="status-box num">
+          <div class="status-top">
+            <span>状态：<strong id="fsm-txt">--</strong></span>
+            <span>使能：<strong id="arm-enable-txt">--</strong></span>
+            <span>节点：<strong id="nodes-txt">--</strong></span>
+          </div>
+        </div>
       </section>
 
       <section class="panel ctrl-block" aria-label="单轴控制">
         <div class="block-head">
-          <span>单轴控制</span>
-          <strong id="active-axis-lbl">J1 底座</strong>
+          <span>单轴控制（点击选轴）</span>
+          <strong id="active-axis-lbl">当前：J1 底座</strong>
+        </div>
+        <div class="joint-grid">
+          <button type="button" class="joint-btn active" data-node="1" onclick="selectNode(1)">
+            <div class="joint-lbl">J1 底座</div>
+            <div class="joint-val num" id="jv-1">0.0°</div>
+          </button>
+          <button type="button" class="joint-btn" data-node="2" onclick="selectNode(2)">
+            <div class="joint-lbl">J2 大臂</div>
+            <div class="joint-val num" id="jv-2">0.0°</div>
+          </button>
+          <button type="button" class="joint-btn" data-node="3" onclick="selectNode(3)">
+            <div class="joint-lbl">J3 小臂</div>
+            <div class="joint-val num" id="jv-3">0.0°</div>
+          </button>
+          <button type="button" class="joint-btn" data-node="4" onclick="selectNode(4)">
+            <div class="joint-lbl">J4 腕旋</div>
+            <div class="joint-val num" id="jv-4">0.0°</div>
+          </button>
+          <button type="button" class="joint-btn" data-node="5" onclick="selectNode(5)">
+            <div class="joint-lbl">J5 腕仰</div>
+            <div class="joint-val num" id="jv-5">0.0°</div>
+          </button>
+          <button type="button" class="joint-btn" data-node="6" onclick="selectNode(6)">
+            <div class="joint-lbl">J6 末端</div>
+            <div class="joint-val num" id="jv-6">0.0°</div>
+          </button>
         </div>
         <div class="jog-line">
           <input id="angle-range" class="jog-slider" type="range" min="-180" max="180" step="1" value="0" aria-label="目标角度滑块" oninput="syncAngle(this.value)">
           <input id="angle-input" class="field angle-box num" type="number" min="-180" max="180" step="0.5" value="0" aria-label="目标角度数值" oninput="syncAngle(this.value)">
         </div>
         <div class="step-line num">
-          <button type="button" class="btn btn-sm" onclick="nudgeAngle(-15)">-15</button>
-          <button type="button" class="btn btn-sm" onclick="nudgeAngle(-5)">-5</button>
+          <button type="button" class="btn btn-sm" onclick="nudgeAngle(-15)">-15°</button>
+          <button type="button" class="btn btn-sm" onclick="nudgeAngle(-5)">-5°</button>
           <button type="button" class="btn btn-sm" onclick="syncAngle(0)">0°</button>
-          <button type="button" class="btn btn-sm" onclick="nudgeAngle(5)">+5</button>
-          <button type="button" class="btn btn-sm" onclick="nudgeAngle(15)">+15</button>
+          <button type="button" class="btn btn-sm" onclick="nudgeAngle(5)">+5°</button>
+          <button type="button" class="btn btn-sm" onclick="nudgeAngle(15)">+15°</button>
           <button type="button" class="btn btn-sm btn-accent step-exec" onclick="sendJointMove()">执行</button>
         </div>
       </section>
 
-      <section class="panel ctrl-block" aria-label="模式">
+      <section class="panel ctrl-block" aria-label="工作模式">
+        <div class="block-head"><span>工作模式</span></div>
         <div class="grid-3">
           <button type="button" class="btn mode-btn" id="wm-idle" onclick="sendCmd({action:'work_mode',mode:'idle'}, '空闲')">空闲</button>
           <button type="button" class="btn mode-btn" id="wm-classify" onclick="sendCmd({action:'work_mode',mode:'classify'}, '分拣')">分拣</button>
@@ -575,19 +571,10 @@
       </section>
 
       <section class="panel ctrl-block" aria-label="串口指令">
+        <div class="block-head"><span>自定义串口指令</span></div>
         <div class="raw-line">
-          <input id="raw-cmd" class="field num" type="text" placeholder="串口指令，例如 #GETJPOS_LIVE 1" aria-label="串口指令" onkeydown="if(event.key==='Enter')sendRawCmd()">
+          <input id="raw-cmd" class="field num" type="text" placeholder="例如 #GETJPOS_LIVE 1 或 #CAN_STAT" aria-label="串口指令" onkeydown="if(event.key==='Enter')sendRawCmd()">
           <button type="button" class="btn btn-accent" onclick="sendRawCmd()">发送</button>
-        </div>
-      </section>
-
-      <section class="panel log-panel" aria-label="日志">
-        <div class="block-head">
-          <span>日志</span>
-          <span id="log-count" class="num">0</span>
-        </div>
-        <div class="log-list num" id="log-box">
-          <div class="log-empty">暂无记录</div>
         </div>
       </section>
     </div>
@@ -600,6 +587,7 @@ const DEVICE_NAME = {{ device_name | tojson }};
 const JOINT_NAMES = {1:'J1 底座', 2:'J2 大臂', 3:'J3 小臂', 4:'J4 腕旋', 5:'J5 腕仰', 6:'J6 末端'};
 let selectedNode = 1;
 let currentJoints = {1:0, 2:0, 3:0, 4:0, 5:0, 6:0};
+let lastDeviceReply = '';
 
 function reloadStream(){
   const img = document.getElementById('stream-img');
@@ -614,14 +602,13 @@ document.getElementById('stream-img').addEventListener('error', () => {
 function setToast(text, level){
   const el = document.getElementById('cmd-toast');
   el.textContent = text;
-  el.title = text;
   el.className = 'toast' + (level ? ' ' + level : '');
 }
 
 function selectNode(node){
   selectedNode = node;
-  document.getElementById('active-axis-lbl').textContent = JOINT_NAMES[node] || `J${node}`;
-  document.querySelectorAll('.joint-cell').forEach(el => {
+  document.getElementById('active-axis-lbl').textContent = `当前：${JOINT_NAMES[node] || 'J' + node}`;
+  document.querySelectorAll('.joint-btn').forEach(el => {
     el.classList.toggle('active', Number(el.dataset.node) === node);
   });
   syncAngle(currentJoints[node] ?? 0);
@@ -659,11 +646,17 @@ function escapeHtml(s){
 
 function renderLogs(logs){
   const box = document.getElementById('log-box');
-  document.getElementById('log-count').textContent = String(logs.length);
   if(!logs.length){
-    box.innerHTML = '<div class="log-empty">暂无记录</div>';
+    if(lastDeviceReply){
+      document.getElementById('log-count').textContent = '1';
+      box.innerHTML = `<div class="log-row"><span class="log-ok">设备</span>${escapeHtml(lastDeviceReply)}</div>`;
+    }else{
+      document.getElementById('log-count').textContent = '0';
+      box.innerHTML = '<div class="log-empty">暂无记录</div>';
+    }
     return;
   }
+  document.getElementById('log-count').textContent = String(logs.length);
   box.innerHTML = logs.map(item => {
     const cls = item.ok ? 'log-ok' : 'log-err';
     const tag = item.ok ? 'OK' : 'ERR';
@@ -685,9 +678,7 @@ function renderProperties(props){
     props.arm_enable === true || props.arm_enable === 'true' ? '已使能' :
     props.arm_enable === false || props.arm_enable === 'false' ? '已失能' : '--';
   document.getElementById('nodes-txt').textContent = props.nodes_online || '--';
-  const reply = props.last_reply || '--';
-  document.getElementById('reply-txt').textContent = reply;
-  document.getElementById('reply-wrap').title = reply;
+  lastDeviceReply = props.last_reply ? String(props.last_reply) : '';
 
   const wm = String(props.work_mode || '');
   ['idle', 'classify', 'bom'].forEach(m => {
