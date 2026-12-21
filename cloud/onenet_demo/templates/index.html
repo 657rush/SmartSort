@@ -242,10 +242,10 @@
   /* Right control dock */
   .ctrl-block{
     flex-shrink:0;
-    padding:12px;
+    padding:9px 11px;
     display:flex;
     flex-direction:column;
-    gap:10px;
+    gap:7px;
   }
 
   .block-head{
@@ -426,6 +426,52 @@
   }
   .raw-line .field{flex:1;min-width:0}
 
+  /* Inverse kinematics pose inputs */
+  .ik-grid{
+    display:grid;
+    grid-template-columns:repeat(6, minmax(0, 1fr));
+    gap:6px;
+  }
+  .ik-cell{
+    display:flex;
+    flex-direction:column;
+    gap:2px;
+    min-width:0;
+  }
+  .ik-lbl{
+    font-size:11px;
+    color:var(--muted);
+  }
+  .ik-input{
+    height:32px;
+    width:100%;
+    padding:0 6px;
+    text-align:right;
+  }
+  .ik-actions{
+    display:flex;
+    align-items:center;
+    gap:8px;
+  }
+  .ik-speed-wrap{
+    display:inline-flex;
+    align-items:center;
+    gap:6px;
+    font-size:12px;
+    color:var(--muted);
+    white-space:nowrap;
+  }
+  .ik-speed{
+    width:58px;
+    height:32px;
+    padding:0 6px;
+    text-align:right;
+  }
+  .ik-actions .btn{
+    flex:1;
+    height:32px;
+  }
+
   .log-list::-webkit-scrollbar,
   .col-right::-webkit-scrollbar{width:6px}
   .log-list::-webkit-scrollbar-track,
@@ -442,6 +488,7 @@
     .col-right{overflow-y:visible}
     .viewport{max-height:none}
     .joint-grid{grid-template-columns:repeat(3, minmax(0, 1fr))}
+    .ik-grid{grid-template-columns:repeat(3, minmax(0, 1fr))}
     .btn{height:42px}
     .btn-sm{height:34px}
     .btn-enable,.btn-estop{height:52px}
@@ -561,6 +608,26 @@
         </div>
       </section>
 
+      <section class="panel ctrl-block" aria-label="逆解坐标">
+        <div class="block-head">
+          <span>逆解坐标</span>
+          <span class="num">@X,Y,Z,A,B,C,速度</span>
+        </div>
+        <div class="ik-grid num">
+          <label class="ik-cell"><span class="ik-lbl">X (mm)</span><input id="ik-x" class="field ik-input" type="number" step="1" min="-500" max="500" value="222"></label>
+          <label class="ik-cell"><span class="ik-lbl">Y (mm)</span><input id="ik-y" class="field ik-input" type="number" step="1" min="-500" max="500" value="0"></label>
+          <label class="ik-cell"><span class="ik-lbl">Z (mm)</span><input id="ik-z" class="field ik-input" type="number" step="1" min="-500" max="500" value="307"></label>
+          <label class="ik-cell"><span class="ik-lbl">A (°)</span><input id="ik-a" class="field ik-input" type="number" step="1" min="-180" max="180" value="0"></label>
+          <label class="ik-cell"><span class="ik-lbl">B (°)</span><input id="ik-b" class="field ik-input" type="number" step="1" min="-180" max="180" value="0"></label>
+          <label class="ik-cell"><span class="ik-lbl">C (°)</span><input id="ik-c" class="field ik-input" type="number" step="1" min="-180" max="180" value="0"></label>
+        </div>
+        <div class="ik-actions">
+          <label class="ik-speed-wrap">速度<input id="ik-speed" class="field ik-speed num" type="number" min="1" max="100" step="1" value="20"></label>
+          <button type="button" class="btn" onclick="readPose()">读取坐标</button>
+          <button type="button" class="btn btn-accent" onclick="sendPoseMove()">执行逆解</button>
+        </div>
+      </section>
+
       <section class="panel ctrl-block" aria-label="工作模式">
         <div class="block-head"><span>工作模式</span></div>
         <div class="grid-3">
@@ -573,7 +640,7 @@
       <section class="panel ctrl-block" aria-label="串口指令">
         <div class="block-head"><span>自定义串口指令</span></div>
         <div class="raw-line">
-          <input id="raw-cmd" class="field num" type="text" placeholder="例如 #GETJPOS_LIVE 1 或 #CAN_STAT" aria-label="串口指令" onkeydown="if(event.key==='Enter')sendRawCmd()">
+          <input id="raw-cmd" class="field num" type="text" placeholder="例如 >0,0,90,0,0,0,20 或 #CAN_STAT" aria-label="串口指令" onkeydown="if(event.key==='Enter')sendRawCmd()">
           <button type="button" class="btn btn-accent" onclick="sendRawCmd()">发送</button>
         </div>
       </section>
@@ -628,6 +695,30 @@ function nudgeAngle(delta){
 function sendJointMove(){
   const angle = Number(document.getElementById('angle-input').value) || 0;
   sendCmd({action:'move_joint', node:selectedNode, angle}, `J${selectedNode} → ${angle}°`);
+}
+
+function sendPoseMove(){
+  const x = Number(document.getElementById('ik-x').value) || 0;
+  const y = Number(document.getElementById('ik-y').value) || 0;
+  const z = Number(document.getElementById('ik-z').value) || 0;
+  const a = Number(document.getElementById('ik-a').value) || 0;
+  const b = Number(document.getElementById('ik-b').value) || 0;
+  const c = Number(document.getElementById('ik-c').value) || 0;
+  const speed = Math.max(1, Math.min(100, Math.round(Number(document.getElementById('ik-speed').value) || 20)));
+  sendCmd({action:'move_pose', x, y, z, a, b, c, speed}, `@${x},${y},${z}`);
+}
+
+async function readPose(){
+  const d = await sendCmd({action:'get_pose'}, '读取坐标');
+  const msg = String((d && d.log && d.log.message) || (d && d.properties && d.properties.last_reply) || '');
+  const m = msg.match(/^ok\s+(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)/i);
+  if(m){
+    const ids = ['ik-x','ik-y','ik-z','ik-a','ik-b','ik-c'];
+    ids.forEach((id, idx) => {
+      document.getElementById(id).value = String(Math.round(Number(m[idx + 1]) * 10) / 10);
+    });
+    setToast('已填入当前坐标', 'ok');
+  }
 }
 
 function sendRawCmd(){
@@ -761,8 +852,10 @@ async function sendCmd(body, label){
     if(d.properties) renderProperties(d.properties);
     setToast(d.ok ? `完成: ${label}` : `失败: ${d.error || '请检查连接'}`, d.ok ? 'ok' : 'err');
     await refreshStatus();
+    return d;
   }catch(e){
     setToast(`异常: ${e.message}`, 'err');
+    return null;
   }
 }
 

@@ -251,6 +251,31 @@ def api_arm_cmd():
             "arm_cmd": f"#SET_ANGLE {node} {angle:.1f}",
             "joint_target": f"{node}:{angle:.1f}",
         }
+    elif action == "get_pose":
+        params = {"arm_cmd": "#GETLPOS"}
+    elif action == "move_pose":
+        try:
+            x = float(data.get("x", 222.0))
+            y = float(data.get("y", 0.0))
+            z = float(data.get("z", 307.0))
+            a = float(data.get("a", 0.0))
+            b = float(data.get("b", 0.0))
+            c = float(data.get("c", 0.0))
+            speed = int(float(data.get("speed", 20)))
+        except (TypeError, ValueError):
+            return jsonify({"ok": False, "error": "x, y, z, a, b, c, speed must be numbers"}), 400
+        if not (-500.0 <= x <= 500.0 and -500.0 <= y <= 500.0 and -500.0 <= z <= 500.0):
+            return jsonify({"ok": False, "error": "x, y, z must be within -500..500 mm"}), 400
+        if not (-180.0 <= a <= 180.0 and -180.0 <= b <= 180.0 and -180.0 <= c <= 180.0):
+            return jsonify({"ok": False, "error": "a, b, c must be within -180..180 deg"}), 400
+        speed = max(1, min(100, speed))
+
+        def _fmt(v: float) -> str:
+            s = f"{v:.1f}".rstrip("0").rstrip(".")
+            return "0" if s in ("", "-0") else s
+
+        cmd = f"@{_fmt(x)},{_fmt(y)},{_fmt(z)},{_fmt(a)},{_fmt(b)},{_fmt(c)},{speed}"
+        params = {"arm_cmd": cmd}
     elif action == "work_mode":
         mode = str(data.get("mode") or "").strip().lower()
         if mode not in ("idle", "classify", "bom"):
@@ -258,7 +283,7 @@ def api_arm_cmd():
         params = {"work_mode": mode}
     elif action == "raw":
         cmd = str(data.get("cmd") or "").strip()
-        if not cmd or len(cmd) > 64 or not re.match(r"^[!#@A-Za-z0-9_.\-\s,:]+$", cmd):
+        if not cmd or len(cmd) > 64 or not re.match(r"^[!#@>&A-Za-z0-9_.\-\s,:]+$", cmd):
             return jsonify({"ok": False, "error": "invalid raw command"}), 400
         params = {"arm_cmd": cmd}
     else:

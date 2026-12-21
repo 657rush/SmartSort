@@ -293,6 +293,14 @@ class MockOneNetClient:
         elif upper == "#STATUS":
             self._state["nodes_online"] = "1,2,3,4,5,6"
             self._state["last_reply"] = "ok online=1,2,3,4,5,6 (6/6 ONLINE)"
+        elif upper == "#GETLPOS":
+            self._state["last_reply"] = "ok 222.00 0.00 307.00 0.00 0.00 0.00"
+        elif upper.startswith("@"):
+            if not self._state["arm_enable"]:
+                self._state["last_reply"] = "err arm disabled (send !START first)"
+            else:
+                self._state["fsm_state"] = "RUNNING"
+                self._state["last_reply"] = f"ok {cmd} (mock)"
         else:
             m = re.match(r"^#SET_ANGLE\s+([1-6])\s+(-?\d+(?:\.\d+)?)$", upper)
             if m:
