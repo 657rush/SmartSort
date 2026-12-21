@@ -1,0 +1,6 @@
+flask>=3.0.0
+waitress>=3.0.0
+paho-mqtt>=1.6.1
+pillow>=10.0.0
+# Optional for real STM32 serial mode in edge_onenet_bridge.py:
+# pyserial>=3.5

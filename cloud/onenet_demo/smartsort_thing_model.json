@@ -1,0 +1,221 @@
+{
+  "version": "1.0",
+  "properties": [
+    {
+      "identifier": "arm_enable",
+      "name": "机械臂使能",
+      "functionMode": "property",
+      "functionType": "u",
+      "accessMode": "rw",
+      "required": false,
+      "desc": "false 失能/制动，true 使能电机",
+      "dataType": {
+        "type": "bool",
+        "specs": {
+          "true": "使能",
+          "false": "失能"
+        }
+      }
+    },
+    {
+      "identifier": "arm_cmd",
+      "name": "机械臂指令",
+      "functionMode": "property",
+      "functionType": "u",
+      "accessMode": "rw",
+      "required": false,
+      "desc": "STM32 USART1 ASCII 指令，如 !START / !STOP / !HOME / !RESET / #STATUS / #SET_ANGLE 5 10.0",
+      "dataType": {
+        "type": "string",
+        "specs": {
+          "length": 64
+        }
+      }
+    },
+    {
+      "identifier": "work_mode",
+      "name": "工作模式",
+      "functionMode": "property",
+      "functionType": "u",
+      "accessMode": "rw",
+      "required": false,
+      "desc": "idle / classify / bom",
+      "dataType": {
+        "type": "string",
+        "specs": {
+          "length": 16
+        }
+      }
+    },
+    {
+      "identifier": "joint_target",
+      "name": "单轴目标",
+      "functionMode": "property",
+      "functionType": "u",
+      "accessMode": "rw",
+      "required": false,
+      "desc": "格式 节点:角度，例如 5:10.0",
+      "dataType": {
+        "type": "string",
+        "specs": {
+          "length": 32
+        }
+      }
+    },
+    {
+      "identifier": "fsm_state",
+      "name": "状态机",
+      "functionMode": "property",
+      "functionType": "u",
+      "accessMode": "r",
+      "required": false,
+      "desc": "IDLE / ENABLED / RUNNING / HOME / REST / EMERGENCY_STOP",
+      "dataType": {
+        "type": "string",
+        "specs": {
+          "length": 32
+        }
+      }
+    },
+    {
+      "identifier": "j1",
+      "name": "J1关节角",
+      "functionMode": "property",
+      "functionType": "u",
+      "accessMode": "r",
+      "required": false,
+      "desc": "底座旋转角度",
+      "dataType": {
+        "type": "float",
+        "specs": {
+          "min": "-180",
+          "max": "180",
+          "step": "0.1",
+          "unit": "度/°"
+        }
+      }
+    },
+    {
+      "identifier": "j2",
+      "name": "J2关节角",
+      "functionMode": "property",
+      "functionType": "u",
+      "accessMode": "r",
+      "required": false,
+      "desc": "大臂俯仰角度",
+      "dataType": {
+        "type": "float",
+        "specs": {
+          "min": "-180",
+          "max": "180",
+          "step": "0.1",
+          "unit": "度/°"
+        }
+      }
+    },
+    {
+      "identifier": "j3",
+      "name": "J3关节角",
+      "functionMode": "property",
+      "functionType": "u",
+      "accessMode": "r",
+      "required": false,
+      "desc": "小臂俯仰角度",
+      "dataType": {
+        "type": "float",
+        "specs": {
+          "min": "-180",
+          "max": "180",
+          "step": "0.1",
+          "unit": "度/°"
+        }
+      }
+    },
+    {
+      "identifier": "j4",
+      "name": "J4关节角",
+      "functionMode": "property",
+      "functionType": "u",
+      "accessMode": "r",
+      "required": false,
+      "desc": "腕部旋转角度",
+      "dataType": {
+        "type": "float",
+        "specs": {
+          "min": "-180",
+          "max": "180",
+          "step": "0.1",
+          "unit": "度/°"
+        }
+      }
+    },
+    {
+      "identifier": "j5",
+      "name": "J5关节角",
+      "functionMode": "property",
+      "functionType": "u",
+      "accessMode": "r",
+      "required": false,
+      "desc": "腕部俯仰角度",
+      "dataType": {
+        "type": "float",
+        "specs": {
+          "min": "-180",
+          "max": "180",
+          "step": "0.1",
+          "unit": "度/°"
+        }
+      }
+    },
+    {
+      "identifier": "j6",
+      "name": "J6关节角",
+      "functionMode": "property",
+      "functionType": "u",
+      "accessMode": "r",
+      "required": false,
+      "desc": "末端旋转角度",
+      "dataType": {
+        "type": "float",
+        "specs": {
+          "min": "-180",
+          "max": "180",
+          "step": "0.1",
+          "unit": "度/°"
+        }
+      }
+    },
+    {
+      "identifier": "nodes_online",
+      "name": "在线节点",
+      "functionMode": "property",
+      "functionType": "u",
+      "accessMode": "r",
+      "required": false,
+      "desc": "CAN 总线在线电机节点列表，如 1,2,3,4,5,6",
+      "dataType": {
+        "type": "string",
+        "specs": {
+          "length": 32
+        }
+      }
+    },
+    {
+      "identifier": "last_reply",
+      "name": "最新回包",
+      "functionMode": "property",
+      "functionType": "u",
+      "accessMode": "r",
+      "required": false,
+      "desc": "STM32 或边缘网关最新执行结果",
+      "dataType": {
+        "type": "string",
+        "specs": {
+          "length": 128
+        }
+      }
+    }
+  ],
+  "events": [],
+  "services": []
+}

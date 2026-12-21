@@ -1,0 +1,275 @@
+#!/usr/bin/env python3
+"""Edge MQTT bridge connecting STM32F405 (or Mock) to China Mobile OneNET.
+
+Subscribes:
+  $sys/{pid}/{device_name}/thing/property/set
+Publishes:
+  $sys/{pid}/{device_name}/thing/property/set_reply
+  $sys/{pid}/{device_name}/thing/property/post
+
+Usage:
+  # Local simulation (no hardware needed):
+  python edge_onenet_bridge.py --mock
+
+  # Real STM32 USART1 on Orange Pi:
+  python edge_onenet_bridge.py --serial /dev/ttyUSB0 --baud 115200
+"""
+import argparse
+import json
+import re
+import sys
+import threading
+import time
+from typing import Any, Dict
+
+import paho.mqtt.client as mqtt
+
+import config
+from onenet_client import HOME_POSE, REST_POSE, generate_token
+
+
+class ArmExecutor:
+    """Executes ASCII commands on either a simulated arm or STM32 USART1."""
+
+    def __init__(self, use_mock: bool, serial_port: str = "", baud: int = 115200) -> None:
+        self.use_mock = use_mock
+        self._lock = threading.Lock()
+        self._ser = None
+        self.state: Dict[str, Any] = {
+            "arm_enable": False,
+            "arm_cmd": "",
+            "work_mode": "idle",
+            "joint_target": "",
+            "fsm_state": "IDLE",
+            "j1": 0.0,
+            "j2": -73.0,
+            "j3": 180.0,
+            "j4": 0.0,
+            "j5": 0.0,
+            "j6": 0.0,
+            "nodes_online": "1,2,3,4,5,6",
+            "last_reply": "edge bridge started",
+        }
+        if not use_mock:
+            import serial  # pyserial required only in real serial mode
+
+            self._ser = serial.Serial(serial_port, baudrate=baud, timeout=2.0)
+            time.sleep(0.2)
+
+    def execute_cmd(self, cmd: str) -> str:
+        cmd = cmd.strip()
+        if not cmd:
+            return "err empty command"
+        with self._lock:
+            self.state["arm_cmd"] = cmd
+            if self.use_mock:
+                reply = self._mock_exec(cmd)
+            else:
+                reply = self._serial_exec(cmd)
+            self.state["last_reply"] = reply[:128]
+            return reply
+
+    def _serial_exec(self, cmd: str) -> str:
+        assert self._ser is not None
+        self._ser.reset_input_buffer()
+        self._ser.write((cmd + "\r\n").encode("ascii", errors="ignore"))
+        self._ser.flush()
+        deadline = time.time() + 4.0
+        lines = []
+        non_debug = []
+        while time.time() < deadline:
+            raw = self._ser.readline()
+            if not raw:
+                if non_debug:
+                    break
+                continue
+            line = raw.decode("utf-8", errors="replace").strip()
+            if not line:
+                continue
+            lines.append(line)
+            if line.startswith("["):
+                continue
+            non_debug.append(line)
+            lower = line.lower()
+            if lower.startswith("ok") or lower.startswith("err"):
+                break
+        ok_or_err = [ln for ln in non_debug if ln.lower().startswith(("ok", "err"))]
+        if ok_or_err:
+            reply = ok_or_err[-1]
+        elif non_debug:
+            reply = non_debug[-1]
+        elif lines:
+            reply = lines[-1]
+        else:
+            reply = "timeout (no reply)"
+        print(f"[SER] {cmd} -> {reply[:128]} (lines={len(lines)})", flush=True)
+        if not ok_or_err and lines:
+            print(f"[SER-RAW] {lines}", flush=True)
+
+        upper = cmd.upper()
+        lower_reply = reply.lower()
+        if upper == "!START" and "ok" in lower_reply:
+            self.state["arm_enable"] = True
+            self.state["fsm_state"] = "ENABLED"
+        elif upper == "!STOP":
+            self.state["arm_enable"] = False
+            self.state["fsm_state"] = "EMERGENCY_STOP"
+        elif upper == "#STATUS":
+            m_online = re.search(r"online\s*=\s*([0-9,]+)", reply, re.IGNORECASE)
+            if m_online:
+                self.state["nodes_online"] = m_online.group(1).strip(",")
+            elif "online" in lower_reply:
+                ids = re.findall(r"(?:M|motor\s*)?([1-6])\s*[:=]\s*(?:1|ok|on|online)", reply, re.IGNORECASE)
+                if ids:
+                    self.state["nodes_online"] = ",".join(dict.fromkeys(ids))
+        elif upper.startswith("#GETJPOS") and lower_reply.startswith("ok"):
+            floats = re.findall(r"-?\d+(?:\.\d+)?", reply)
+            if upper.startswith("#GETJPOS_LIVE") and len(floats) >= 7:
+                vals = floats[1:7]
+            elif len(floats) >= 6:
+                vals = floats[-6:]
+            else:
+                vals = []
+            if len(vals) == 6:
+                for i, v in enumerate(vals, start=1):
+                    self.state[f"j{i}"] = round(float(v), 2)
+        return reply
+
+    def _mock_exec(self, cmd: str) -> str:
+        upper = cmd.upper()
+        if upper == "!START":
+            self.state["arm_enable"] = True
+            self.state["fsm_state"] = "ENABLED"
+            return "ok !START (mock)"
+        if upper == "!STOP":
+            self.state["arm_enable"] = False
+            self.state["fsm_state"] = "EMERGENCY_STOP"
+            return "ok !STOP (mock)"
+        if upper == "!HOME":
+            self.state.update(HOME_POSE)
+            self.state["fsm_state"] = "HOME"
+            return "ok !HOME (mock)"
+        if upper == "!RESET":
+            self.state.update(REST_POSE)
+            self.state["fsm_state"] = "REST"
+            return "ok !RESET (mock)"
+        if upper == "#STATUS":
+            self.state["nodes_online"] = "1,2,3,4,5,6"
+            return "ok online=1,2,3,4,5,6 (mock)"
+        m = re.match(r"^#SET_ANGLE\s+([1-6])\s+(-?\d+(?:\.\d+)?)$", upper)
+        if m:
+            node = int(m.group(1))
+            angle = round(max(-180.0, min(180.0, float(m.group(2)))), 1)
+            if not self.state["arm_enable"]:
+                return "err disabled (!START first)"
+            self.state[f"j{node}"] = angle
+            self.state["fsm_state"] = "RUNNING"
+            return f"ok #SET_ANGLE {node} {angle:.1f} (mock)"
+        return f"ok echo {cmd}"
+
+    def build_post_params(self) -> Dict[str, Any]:
+        with self._lock:
+            return {k: {"value": v} for k, v in self.state.items()}
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="SmartSort OneNET MQTT Edge Bridge")
+    parser.add_argument("--mock", action="store_true", help="Simulate STM32 responses without serial port")
+    parser.add_argument("--serial", default="/dev/ttyUSB0", help="Serial port connected to STM32 USART1")
+    parser.add_argument("--baud", type=int, default=115200, help="Serial baudrate")
+    parser.add_argument("--interval", type=float, default=10.0, help="Property report interval (seconds)")
+    args = parser.parse_args()
+
+    pid = config.ONENET_PRODUCT_ID
+    dev = config.ONENET_DEVICE_NAME
+    key = config.ONENET_DEVICE_KEY
+    if not pid or pid.startswith("YOUR_") or not key or key.startswith("YOUR_"):
+        print("ERROR: Please set ONENET_PRODUCT_ID, ONENET_DEVICE_NAME, ONENET_DEVICE_KEY in .env", file=sys.stderr)
+        sys.exit(1)
+
+    res = f"products/{pid}/devices/{dev}"
+    password = generate_token(
+        res=res,
+        access_key=key,
+        version="2018-10-31",
+        expiration=86400,
+        method=config.ONENET_SIGN_METHOD,
+    )
+
+    topic_set = f"$sys/{pid}/{dev}/thing/property/set"
+    topic_set_reply = f"$sys/{pid}/{dev}/thing/property/set_reply"
+    topic_post = f"$sys/{pid}/{dev}/thing/property/post"
+
+    executor = ArmExecutor(use_mock=args.mock, serial_port=args.serial, baud=args.baud)
+
+    if hasattr(mqtt, "CallbackAPIVersion"):
+        client = mqtt.Client(
+            mqtt.CallbackAPIVersion.VERSION1,
+            client_id=dev,
+            protocol=mqtt.MQTTv311,
+        )
+    else:
+        client = mqtt.Client(client_id=dev, protocol=mqtt.MQTTv311)
+    client.username_pw_set(username=pid, password=password)
+
+    def publish_properties(reason: str = "periodic") -> None:
+        payload = {
+            "id": str(int(time.time() * 1000)),
+            "version": "1.0",
+            "params": executor.build_post_params(),
+        }
+        client.publish(topic_post, json.dumps(payload, ensure_ascii=False), qos=0)
+        print(f"[POST] ({reason}) published properties to {topic_post}", flush=True)
+
+    def on_connect(cli, userdata, flags, rc):
+        print(f"[MQTT] connected rc={rc} broker={config.ONENET_MQTT_HOST}:{config.ONENET_MQTT_PORT}", flush=True)
+        if rc == 0:
+            cli.subscribe(topic_set, qos=1)
+            print(f"[MQTT] subscribed {topic_set}", flush=True)
+            publish_properties("online")
+
+    def on_message(cli, userdata, msg):
+        raw = msg.payload.decode("utf-8", errors="replace")
+        print(f"[SET] {msg.topic}: {raw}", flush=True)
+        try:
+            data = json.loads(raw)
+        except json.JSONDecodeError:
+            return
+        msg_id = str(data.get("id", "0"))
+        params = data.get("params") or {}
+
+        code, reply_msg = 200, "success"
+        try:
+            if "arm_enable" in params:
+                executor.state["arm_enable"] = bool(params["arm_enable"])
+            if "work_mode" in params:
+                executor.state["work_mode"] = str(params["work_mode"])
+            if "joint_target" in params:
+                executor.state["joint_target"] = str(params["joint_target"])
+            if "arm_cmd" in params:
+                reply_msg = executor.execute_cmd(str(params["arm_cmd"]))
+        except Exception as exc:
+            code, reply_msg = 500, str(exc)
+
+        reply_payload = {"id": msg_id, "code": code, "msg": reply_msg[:128]}
+        cli.publish(topic_set_reply, json.dumps(reply_payload, ensure_ascii=False), qos=0)
+        publish_properties("cmd_ack")
+
+    client.on_connect = on_connect
+    client.on_message = on_message
+    client.connect(config.ONENET_MQTT_HOST, config.ONENET_MQTT_PORT, keepalive=60)
+    client.loop_start()
+
+    try:
+        while True:
+            time.sleep(max(2.0, args.interval))
+            publish_properties("periodic")
+    except KeyboardInterrupt:
+        print("\n[EXIT] stopping bridge...", flush=True)
+    finally:
+        client.loop_stop()
+        client.disconnect()
+
+
+if __name__ == "__main__":
+    main()

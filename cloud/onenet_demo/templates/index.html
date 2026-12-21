@@ -1,0 +1,384 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>SmartSort · OneNET 机械臂远程控制 Demo</title>
+<style>
+  :root{
+    --bg:#0b0e14; --card:#131822; --card2:#181f2c; --border:#252f42;
+    --text:#e6edf7; --muted:#8896ad; --green:#34d399; --amber:#fbbf24;
+    --red:#ef4444; --red-soft:#f87171; --cyan:#38bdf8;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{
+    background:radial-gradient(circle at top,#141c2b 0%,var(--bg) 60%);
+    color:var(--text);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+    min-height:100vh;padding:14px;
+  }
+  .container{max-width:1280px;margin:0 auto}
+  header{
+    display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;
+    padding:12px 16px;margin-bottom:14px;
+    background:var(--card);border:1px solid var(--border);border-radius:12px;
+  }
+  .title h1{font-size:17px;font-weight:600;letter-spacing:.3px}
+  .sub{font-size:12px;color:var(--muted);margin-top:2px}
+  .badges{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+  .badge{
+    display:inline-flex;align-items:center;gap:6px;
+    padding:5px 10px;border-radius:999px;font-size:12px;font-weight:500;
+    background:var(--card2);border:1px solid var(--border);color:var(--muted);
+  }
+  .dot{width:8px;height:8px;border-radius:50%;background:var(--red-soft)}
+  .badge.ok{color:#bbf7d0;border-color:#1f513c;background:#10251c}
+  .badge.ok .dot{background:var(--green);box-shadow:0 0 8px var(--green)}
+  .badge.warn{color:#fde68a;border-color:#5b4514;background:#261d0a}
+  .badge.warn .dot{background:var(--amber)}
+  .badge.err{color:#fecaca;border-color:#5c2222;background:#271111}
+  .badge.err .dot{background:var(--red-soft)}
+
+  .layout{display:grid;grid-template-columns:1.15fr 1fr;gap:14px;align-items:start}
+  .card{
+    background:var(--card);border:1px solid var(--border);border-radius:12px;padding:14px;
+  }
+  .video-card{padding:0;overflow:hidden}
+  .card-head{
+    display:flex;justify-content:space-between;align-items:center;gap:8px;
+    font-size:12px;color:var(--muted);margin-bottom:10px;
+  }
+  .video-card .card-head{padding:10px 14px;border-bottom:1px solid var(--border);margin-bottom:0}
+  .video-box{
+    background:#07090d;aspect-ratio:4/3;width:100%;
+    display:flex;align-items:center;justify-content:center;overflow:hidden;
+  }
+  .video-box img{width:100%;height:100%;object-fit:contain;display:block}
+  .video-foot{
+    display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;
+    padding:9px 14px;border-top:1px solid var(--border);font-size:12px;color:var(--muted);
+  }
+  .mono{font-family:ui-monospace,SFMono-Regular,Consolas,monospace}
+
+  .stack{display:flex;flex-direction:column;gap:14px}
+  .btn{
+    background:#1e293b;color:var(--text);border:1px solid #334155;
+    padding:8px 12px;border-radius:8px;font-size:13px;font-weight:600;
+    cursor:pointer;transition:transform .05s ease,background .15s ease;
+  }
+  .btn:hover{background:#283548}
+  .btn:active{transform:translateY(1px)}
+  .btn:disabled{opacity:.5;cursor:not-allowed}
+  .btn-sm{padding:4px 10px;font-size:12px;border-radius:6px}
+  .btn-stop{
+    background:#dc2626;border-color:#f87171;color:#fff;
+    padding:14px 12px;font-size:15px;letter-spacing:.5px;
+    box-shadow:0 0 18px rgba(220,38,38,.28);
+  }
+  .btn-stop:hover{background:#b91c1c}
+  .btn-start{background:#059669;border-color:#34d399;color:#fff;padding:14px 12px;font-size:15px}
+  .btn-start:hover{background:#047857}
+  .btn-accent{background:#0284c7;border-color:#38bdf8;color:#fff}
+  .btn-accent:hover{background:#0369a1}
+
+  .quick-top{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px}
+  .quick-sub{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+
+  .joint-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:8px}
+  .j-card{
+    background:var(--card2);border:1px solid var(--border);border-radius:8px;
+    padding:8px 10px;cursor:pointer;
+  }
+  .j-card.active{border-color:var(--cyan);background:#122436}
+  .j-lbl{font-size:11px;color:var(--muted)}
+  .j-val{font-size:17px;font-weight:700;font-variant-numeric:tabular-nums;margin-top:2px}
+
+  .ctrl-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:10px}
+  .ctrl-row select,.ctrl-row input[type=number],.ctrl-row input[type=text]{
+    background:#0f141e;color:var(--text);border:1px solid var(--border);
+    border-radius:8px;padding:8px 10px;font-size:13px;outline:none;
+  }
+  .ctrl-row input[type=range]{flex:1;min-width:120px;accent-color:var(--cyan)}
+  .step-row{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;margin-top:8px}
+
+  .mode-row{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+  .mode-btn.active{background:#0c4a6e;border-color:var(--cyan);color:#e0f2fe}
+
+  .log-box{
+    background:#0b0f17;border:1px solid var(--border);border-radius:8px;
+    padding:8px 10px;height:170px;overflow-y:auto;
+    font-size:12px;line-height:1.55;
+  }
+  .log-item{border-bottom:1px solid #161d2b;padding:3px 0;word-break:break-all}
+  .log-item:last-child{border-bottom:none}
+  .log-ok{color:var(--green)}
+  .log-err{color:var(--red-soft)}
+  .log-ts{color:var(--muted);margin-right:6px}
+
+  .kv{display:flex;justify-content:space-between;font-size:12px;color:var(--muted);margin-top:6px;gap:8px;flex-wrap:wrap}
+  .kv strong{color:var(--text)}
+
+  @media (max-width: 900px){
+    body{padding:10px}
+    .layout{grid-template-columns:1fr}
+    .title h1{font-size:15px}
+    .quick-top .btn{padding:16px 10px;font-size:16px}
+  }
+</style>
+</head>
+<body>
+<div class="container">
+  <header>
+    <div class="title">
+      <h1>SmartSort · OneNET 机械臂远程控制 Demo</h1>
+      <div class="sub">控制链路：网页 → 中国移动 OneNET 物模型 → 边缘网关 → STM32F405 ｜ 视频链路：云服务器 MJPEG 推流</div>
+    </div>
+    <div class="badges">
+      <span id="b-mode" class="badge warn"><span class="dot"></span><span id="b-mode-txt">{{ 'MOCK 演示模式' if onenet_mode == 'mock' else 'OneNET 实连' }}</span></span>
+      <span id="b-online" class="badge err"><span class="dot"></span><span id="b-online-txt">设备状态未知</span></span>
+      <button class="btn btn-sm" onclick="refreshStatus()">刷新状态</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <!-- Left: Live Video + Joint Snapshot -->
+    <div class="stack">
+      <section class="card video-card">
+        <div class="card-head">
+          <span>LIVE MJPEG 视频画面（云服务器直推）</span>
+          <button class="btn btn-sm" onclick="reloadStream()">重连画面</button>
+        </div>
+        <div class="video-box">
+          <img id="stream-img" src="{{ video_stream_url }}" alt="Live MJPEG Stream">
+        </div>
+        <div class="video-foot">
+          <span class="mono" id="stream-url">流地址: {{ video_stream_url }}</span>
+          <span class="mono">设备: {{ device_name }} / PID: {{ product_id }}</span>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <span>机械臂 6 轴状态（点击卡片选择控制轴）</span>
+          <span class="mono" id="fsm-txt">FSM: --</span>
+        </div>
+        <div class="joint-grid" id="joint-grid">
+          <div class="j-card active" data-node="1" onclick="selectNode(1)"><div class="j-lbl">J1 底座</div><div class="j-val" id="jv-1">0.0°</div></div>
+          <div class="j-card" data-node="2" onclick="selectNode(2)"><div class="j-lbl">J2 大臂</div><div class="j-val" id="jv-2">0.0°</div></div>
+          <div class="j-card" data-node="3" onclick="selectNode(3)"><div class="j-lbl">J3 小臂</div><div class="j-val" id="jv-3">0.0°</div></div>
+          <div class="j-card" data-node="4" onclick="selectNode(4)"><div class="j-lbl">J4 腕旋</div><div class="j-val" id="jv-4">0.0°</div></div>
+          <div class="j-card" data-node="5" onclick="selectNode(5)"><div class="j-lbl">J5 腕仰</div><div class="j-val" id="jv-5">0.0°</div></div>
+          <div class="j-card" data-node="6" onclick="selectNode(6)"><div class="j-lbl">J6 末端</div><div class="j-val" id="jv-6">0.0°</div></div>
+        </div>
+        <div class="kv">
+          <span>使能状态：<strong id="arm-enable-txt">--</strong></span>
+          <span>在线节点：<strong id="nodes-txt" class="mono">--</strong></span>
+        </div>
+        <div class="kv">
+          <span>最新回包：<strong id="reply-txt" class="mono">--</strong></span>
+        </div>
+      </section>
+    </div>
+
+    <!-- Right: Control Panels + Logs -->
+    <div class="stack">
+      <section class="card">
+        <div class="card-head"><span>基础控制（急停最高优先级）</span><span class="mono">USART1 指令映射</span></div>
+        <div class="quick-top">
+          <button class="btn btn-start" onclick="sendCmd({action:'start'})">使能电机 (!START)</button>
+          <button class="btn btn-stop" onclick="sendCmd({action:'stop'})">紧急停止 (!STOP)</button>
+        </div>
+        <div class="quick-sub">
+          <button class="btn" onclick="sendCmd({action:'home'})">回 L 形零位 (!HOME)</button>
+          <button class="btn" onclick="sendCmd({action:'reset'})">折叠休眠 (!RESET)</button>
+          <button class="btn" onclick="sendCmd({action:'status'})">查节点 (#STATUS)</button>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-head"><span>单轴角度控制（#SET_ANGLE）</span><span class="mono">范围 -180° ~ +180°</span></div>
+        <div class="ctrl-row">
+          <select id="node-select" onchange="selectNode(Number(this.value))">
+            <option value="1">J1 (节点 1)</option>
+            <option value="2">J2 (节点 2)</option>
+            <option value="3">J3 (节点 3)</option>
+            <option value="4">J4 (节点 4)</option>
+            <option value="5">J5 (节点 5)</option>
+            <option value="6">J6 (节点 6)</option>
+          </select>
+          <input id="angle-range" type="range" min="-180" max="180" step="1" value="0" oninput="syncAngle(this.value)">
+          <input id="angle-input" type="number" min="-180" max="180" step="0.5" value="0" style="width:82px" oninput="syncAngle(this.value)">
+        </div>
+        <div class="step-row">
+          <button class="btn btn-sm" onclick="nudgeAngle(-15)">-15°</button>
+          <button class="btn btn-sm" onclick="nudgeAngle(-5)">-5°</button>
+          <button class="btn btn-sm" onclick="syncAngle(0)">0°</button>
+          <button class="btn btn-sm" onclick="nudgeAngle(5)">+5°</button>
+          <button class="btn btn-sm" onclick="nudgeAngle(15)">+15°</button>
+        </div>
+        <div class="ctrl-row">
+          <button class="btn btn-accent" style="width:100%" onclick="sendJointMove()">下发单轴角度指令</button>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-head"><span>工作模式切换</span><span class="mono">work_mode 属性</span></div>
+        <div class="mode-row">
+          <button class="btn mode-btn" id="wm-idle" onclick="sendCmd({action:'work_mode',mode:'idle'})">空闲待命</button>
+          <button class="btn mode-btn" id="wm-classify" onclick="sendCmd({action:'work_mode',mode:'classify'})">自动分拣</button>
+          <button class="btn mode-btn" id="wm-bom" onclick="sendCmd({action:'work_mode',mode:'bom'})">BOM 配单</button>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-head"><span>自定义串口指令（调试用）</span><span class="mono">写入 arm_cmd</span></div>
+        <div class="ctrl-row" style="margin-top:0">
+          <input id="raw-cmd" type="text" placeholder="例如 #SET_ANGLE 5 10 或 #CAN_STAT" style="flex:1">
+          <button class="btn btn-accent" onclick="sendRawCmd()">发送</button>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-head"><span>OneNET 下发与回执日志</span><span class="mono" id="log-count">0 条</span></div>
+        <div class="log-box mono" id="log-box"></div>
+      </section>
+    </div>
+  </div>
+</div>
+
+<script>
+const BASE_STREAM_URL = {{ video_stream_url | tojson }};
+let selectedNode = 1;
+let currentJoints = {1:0, 2:0, 3:0, 4:0, 5:0, 6:0};
+
+function reloadStream(){
+  const img = document.getElementById('stream-img');
+  const sep = BASE_STREAM_URL.includes('?') ? '&' : '?';
+  img.src = BASE_STREAM_URL + sep + 't=' + Date.now();
+}
+document.getElementById('stream-img').addEventListener('error', () => {
+  setTimeout(reloadStream, 3000);
+});
+
+function selectNode(node){
+  selectedNode = node;
+  document.getElementById('node-select').value = String(node);
+  document.querySelectorAll('.j-card').forEach(el => {
+    el.classList.toggle('active', Number(el.dataset.node) === node);
+  });
+  syncAngle(currentJoints[node] ?? 0);
+}
+
+function syncAngle(val){
+  const v = Math.max(-180, Math.min(180, Number(val) || 0));
+  document.getElementById('angle-range').value = String(v);
+  document.getElementById('angle-input').value = String(v);
+}
+
+function nudgeAngle(delta){
+  const cur = Number(document.getElementById('angle-input').value) || 0;
+  syncAngle(Math.round((cur + delta) * 10) / 10);
+}
+
+function sendJointMove(){
+  const angle = Number(document.getElementById('angle-input').value) || 0;
+  sendCmd({action: 'move_joint', node: selectedNode, angle});
+}
+
+function sendRawCmd(){
+  const input = document.getElementById('raw-cmd');
+  const cmd = input.value.trim();
+  if(!cmd) return;
+  sendCmd({action: 'raw', cmd});
+}
+
+function renderLogs(logs){
+  const box = document.getElementById('log-box');
+  document.getElementById('log-count').textContent = `${logs.length} 条`;
+  if(!logs.length){
+    box.innerHTML = '<div style="color:#64748b">暂无下发记录，点击上方按钮测试控制。</div>';
+    return;
+  }
+  box.innerHTML = logs.map(item => {
+    const cls = item.ok ? 'log-ok' : 'log-err';
+    const tag = item.ok ? 'OK' : 'ERR';
+    const p = JSON.stringify(item.params);
+    return `<div class="log-item"><span class="log-ts">[${item.time}]</span><span class="${cls}">[${tag}]</span> ${item.action} ${escapeHtml(p)} → ${escapeHtml(String(item.message))}</div>`;
+  }).join('');
+}
+
+function escapeHtml(s){
+  return s.replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+function renderProperties(props){
+  props = props || {};
+  for(let i = 1; i <= 6; i++){
+    const v = Number(props['j' + i]);
+    if(!Number.isNaN(v)){
+      currentJoints[i] = v;
+      document.getElementById('jv-' + i).textContent = v.toFixed(1) + '°';
+    }
+  }
+  document.getElementById('fsm-txt').textContent = 'FSM: ' + (props.fsm_state || '--');
+  document.getElementById('arm-enable-txt').textContent =
+    props.arm_enable === true || props.arm_enable === 'true' ? '已使能' :
+    props.arm_enable === false || props.arm_enable === 'false' ? '已失能/制动' : '--';
+  document.getElementById('nodes-txt').textContent = props.nodes_online || '--';
+  document.getElementById('reply-txt').textContent = props.last_reply || '--';
+
+  const wm = String(props.work_mode || '');
+  ['idle', 'classify', 'bom'].forEach(m => {
+    document.getElementById('wm-' + m).classList.toggle('active', wm === m);
+  });
+}
+
+function renderBadges(mode, online, err){
+  const bMode = document.getElementById('b-mode');
+  const bModeTxt = document.getElementById('b-mode-txt');
+  bMode.className = mode === 'real' ? 'badge ok' : 'badge warn';
+  bModeTxt.textContent = mode === 'real' ? 'OneNET 实连' : 'MOCK 演示模式';
+
+  const bOn = document.getElementById('b-online');
+  const bOnTxt = document.getElementById('b-online-txt');
+  if(online){
+    bOn.className = 'badge ok';
+    bOnTxt.textContent = mode === 'mock' ? '模拟设备在线' : '设备在线';
+  }else{
+    bOn.className = 'badge err';
+    bOnTxt.textContent = err ? '接口异常' : '设备离线';
+  }
+}
+
+async function refreshStatus(){
+  try{
+    const r = await fetch('/api/arm/status', {cache: 'no-store'});
+    const d = await r.json();
+    renderBadges(d.mode, d.online, d.error);
+    renderProperties(d.properties);
+    renderLogs(d.logs || []);
+  }catch(e){
+    renderBadges('mock', false, e.message);
+  }
+}
+
+async function sendCmd(body){
+  try{
+    const r = await fetch('/api/arm/cmd', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(body),
+    });
+    const d = await r.json();
+    if(d.properties) renderProperties(d.properties);
+    await refreshStatus();
+  }catch(e){
+    alert('请求失败: ' + e.message);
+  }
+}
+
+refreshStatus();
+setInterval(refreshStatus, 2500);
+</script>
+</body>
+</html>
