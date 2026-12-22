@@ -15,7 +15,9 @@ Usage:
   python edge_onenet_bridge.py --serial /dev/ttyUSB0 --baud 115200
 """
 import argparse
+import glob
 import json
+import os
 import re
 import sys
 import threading
@@ -33,7 +35,10 @@ class ArmExecutor:
 
     def __init__(self, use_mock: bool, serial_port: str = "", baud: int = 115200) -> None:
         self.use_mock = use_mock
+        self.serial_port = serial_port
+        self.baud = baud
         self._lock = threading.Lock()
+        self._serial_mod = None
         self._ser = None
         self.state: Dict[str, Any] = {
             "arm_enable": False,
@@ -53,8 +58,38 @@ class ArmExecutor:
         if not use_mock:
             import serial  # pyserial required only in real serial mode
 
-            self._ser = serial.Serial(serial_port, baudrate=baud, timeout=2.0)
-            time.sleep(0.2)
+            self._serial_mod = serial
+            try:
+                self._open_serial()
+            except Exception as exc:
+                print(f"[SER] warn: initial open failed ({exc}), will retry on command", flush=True)
+
+    def _close_serial(self) -> None:
+        if self._ser is not None:
+            try:
+                self._ser.close()
+            except Exception:
+                pass
+            self._ser = None
+
+    def _resolve_serial_port(self) -> str:
+        if self.serial_port and os.path.exists(self.serial_port):
+            return self.serial_port
+        candidates = sorted(glob.glob("/dev/ttyUSB*") + glob.glob("/dev/ttyACM*"))
+        if candidates:
+            return candidates[0]
+        return self.serial_port
+
+    def _open_serial(self) -> None:
+        self._close_serial()
+        port = self._resolve_serial_port()
+        self._ser = self._serial_mod.Serial(port, baudrate=self.baud, timeout=2.0)
+        time.sleep(0.15)
+        print(f"[SER] opened {port} @ {self.baud}", flush=True)
+
+    def close(self) -> None:
+        with self._lock:
+            self._close_serial()
 
     def execute_cmd(self, cmd: str) -> str:
         cmd = cmd.strip()
@@ -70,38 +105,54 @@ class ArmExecutor:
             return reply
 
     def _serial_exec(self, cmd: str) -> str:
-        assert self._ser is not None
-        self._ser.reset_input_buffer()
-        self._ser.write((cmd + "\r\n").encode("ascii", errors="ignore"))
-        self._ser.flush()
-        deadline = time.time() + 4.0
+        assert self._serial_mod is not None
         lines = []
         non_debug = []
-        while time.time() < deadline:
-            raw = self._ser.readline()
-            if not raw:
-                if non_debug:
-                    break
-                continue
-            line = raw.decode("utf-8", errors="replace").strip()
-            if not line:
-                continue
-            lines.append(line)
-            if line.startswith("["):
-                continue
-            non_debug.append(line)
-            lower = line.lower()
-            if lower.startswith("ok") or lower.startswith("err"):
+        ok_or_err = []
+        reply = ""
+        for attempt in range(2):
+            try:
+                if self._ser is None or not getattr(self._ser, "is_open", False):
+                    self._open_serial()
+                self._ser.reset_input_buffer()
+                self._ser.write((cmd + "\r\n").encode("ascii", errors="ignore"))
+                self._ser.flush()
+                deadline = time.time() + 4.0
+                lines = []
+                non_debug = []
+                while time.time() < deadline:
+                    raw = self._ser.readline()
+                    if not raw:
+                        if non_debug:
+                            break
+                        continue
+                    line = raw.decode("utf-8", errors="replace").strip()
+                    if not line:
+                        continue
+                    lines.append(line)
+                    if line.startswith("["):
+                        continue
+                    non_debug.append(line)
+                    lower = line.lower()
+                    if lower.startswith("ok") or lower.startswith("err"):
+                        break
+                ok_or_err = [ln for ln in non_debug if ln.lower().startswith(("ok", "err"))]
+                if ok_or_err:
+                    reply = ok_or_err[-1]
+                elif non_debug:
+                    reply = non_debug[-1]
+                elif lines:
+                    reply = lines[-1]
+                else:
+                    reply = "timeout (no reply)"
                 break
-        ok_or_err = [ln for ln in non_debug if ln.lower().startswith(("ok", "err"))]
-        if ok_or_err:
-            reply = ok_or_err[-1]
-        elif non_debug:
-            reply = non_debug[-1]
-        elif lines:
-            reply = lines[-1]
-        else:
-            reply = "timeout (no reply)"
+            except (OSError, self._serial_mod.SerialException) as exc:
+                print(f"[SER] port error ({exc}), reopening...", flush=True)
+                self._close_serial()
+                if attempt == 0:
+                    time.sleep(0.3)
+                    continue
+                return f"err serial disconnected: {exc}"
         print(f"[SER] {cmd} -> {reply[:128]} (lines={len(lines)})", flush=True)
         if not ok_or_err and lines:
             print(f"[SER-RAW] {lines}", flush=True)
@@ -269,6 +320,7 @@ def main() -> None:
     finally:
         client.loop_stop()
         client.disconnect()
+        executor.close()
 
 
 if __name__ == "__main__":
