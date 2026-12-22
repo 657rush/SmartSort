@@ -112,7 +112,12 @@ class ArmExecutor:
         reply = ""
         for attempt in range(2):
             try:
-                if self._ser is None or not getattr(self._ser, "is_open", False):
+                if (
+                    self._ser is None
+                    or not getattr(self._ser, "is_open", False)
+                    or not getattr(self._ser, "port", "")
+                    or not os.path.exists(self._ser.port)
+                ):
                     self._open_serial()
                 self._ser.reset_input_buffer()
                 self._ser.write((cmd + "\r\n").encode("ascii", errors="ignore"))
@@ -146,7 +151,7 @@ class ArmExecutor:
                 else:
                     reply = "timeout (no reply)"
                 break
-            except (OSError, self._serial_mod.SerialException) as exc:
+            except Exception as exc:
                 print(f"[SER] port error ({exc}), reopening...", flush=True)
                 self._close_serial()
                 if attempt == 0:
