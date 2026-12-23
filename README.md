@@ -12,6 +12,7 @@
 [![Cloud IoT](https://img.shields.io/badge/Cloud-OneNET_MQTT_%7C_Flask-5319E7)](cloud/onenet_demo/)
 [![Simulator](https://img.shields.io/badge/Sim-PyBullet_OpenGL_60fps-006B75)](https://github.com/657rush/SmartSort/releases/tag/sim-v1.0)
 [![Issues](https://img.shields.io/github/issues/657rush/SmartSort?label=Roadmap%20Issues)](https://github.com/657rush/SmartSort/issues)
+[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
 [系统架构](#系统全景架构) · [工程亮点](#核心工程亮点) · [硬件参数](#硬件配置与-6-轴参数) · [实操手册](#快速上手与安全实操) · [排错避坑](#实机安全红线与排错备忘-war-stories) · [路线图](#研发路线图) · [上游致谢](#上游继承与开源致谢)
 
@@ -252,3 +253,9 @@ python cam_relay_pusher.py
 - **木子晓汶 Dummy 一代开源仓库**（[`switchpi/dummy`](https://gitee.com/switchpi/dummy)）：本项目 **`firmware/arm-ctrl/`（STM32F405 主控）** 与 **`firmware/motor-driver/`（STM32F103 42/35 闭环驱动板）** 的核心源码与硬件方案均继承自木子晓汶 Dummy 一代复刻工程（`sim/` 仿真模型亦基于同系 CAD 网格构建）。本项目在此基础上完成了 CAN 总线稳定性重构、Flash 校准保护区锁定、老师版 `AttachConfig` 遗漏 Bug 修复、USART1 诊断/实时刷新扩展、`MoveL` FK 校验与 J6 夹爪/云边端体系集成。
 - **稚晖君 Dummy-Robot 开源项目**（[`peng-zhihui/Dummy-Robot`](https://github.com/peng-zhihui/Dummy-Robot)）：提供原始 6 轴桌面级机械臂运动学框架、Ctrl-Step 闭环步进协议与整体硬件架构思想。
 - **相关开源组件与生态**：`Ultralytics YOLOv8`、`Ascend CANN / mxVision (mindx.sdk)`、`PyBullet`、`Flask`、`paho-mqtt`、`u8g2`、`Fibre`、`ESP32-Camera`。
+
+---
+
+## 开源许可证
+
+由于本项目主控与驱动板固件源码继承自采用 **GNU GPL-3.0** 协议的 [`switchpi/dummy`](https://gitee.com/switchpi/dummy)，本仓库遵循上游协议要求，整体采用 **[GNU General Public License v3.0 (GPL-3.0)](LICENSE)** 开源。二次修改与分发时请保留上游版权声明、标明修改记录并以相同协议开源。
