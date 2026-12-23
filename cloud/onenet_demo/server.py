@@ -198,6 +198,9 @@ def index():
         onenet_mode=onenet.mode,
         product_id=config.ONENET_PRODUCT_ID,
         device_name=config.ONENET_DEVICE_NAME,
+        gripper_min_deg=config.GRIPPER_MIN_DEG,
+        gripper_max_deg=config.GRIPPER_MAX_DEG,
+        gripper_default_current=config.GRIPPER_DEFAULT_CURRENT_A,
     )
 
 
@@ -250,11 +253,25 @@ def api_arm_cmd():
             return jsonify({"ok": False, "error": "node and angle must be numbers"}), 400
         if node < 1 or node > 6:
             return jsonify({"ok": False, "error": "node must be between 1 and 6"}), 400
-        angle = max(-180.0, min(180.0, round(angle, 1)))
+        if node == 6:
+            angle = max(config.GRIPPER_MIN_DEG, min(config.GRIPPER_MAX_DEG, round(angle, 1)))
+        else:
+            angle = max(-180.0, min(180.0, round(angle, 1)))
         params = {
             "arm_cmd": f"#SET_ANGLE {node} {angle:.1f}",
             "joint_target": f"{node}:{angle:.1f}",
         }
+    elif action == "grip":
+        try:
+            angle = float(data.get("angle", config.GRIPPER_MAX_DEG))
+            current = float(data.get("current", config.GRIPPER_DEFAULT_CURRENT_A))
+        except (TypeError, ValueError):
+            return jsonify({"ok": False, "error": "angle and current must be numbers"}), 400
+        angle = max(0.0, min(config.GRIPPER_MAX_DEG, round(angle, 1)))
+        current = max(0.15, min(1.5, round(current, 2)))
+        params = {"arm_cmd": f"#GRIP {angle:.1f} {current:.2f}"}
+    elif action == "release":
+        params = {"arm_cmd": "#RELEASE 0"}
     elif action == "get_pose":
         params = {"arm_cmd": "#GETLPOS"}
     elif action == "move_pose":

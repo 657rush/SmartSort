@@ -71,7 +71,8 @@ flowchart LR
 
 | 模块 | 当前状态 | 关键工程化改进 |
 |---|---|---|
-| **主控固件** [`firmware/arm-ctrl/`](firmware/arm-ctrl/) | `v1.3.2` (`0ac93ea`) 已上板实测 | 修复 TX 令牌泄漏、启用 `AutoBusOff`/`AutoRetransmission`、位时序重构为 `14 TQ (78.6%)`、消除 CAN RX ISR 阻塞打印；栈局部组帧与按轴版本计数；`MoveL` 弧度转换与 FK 可达性校验（`≤ 2.0 mm`）；`Respond()` 与 `UART_TX_BUFFER_SIZE` 扩至 `256 B` 并实时刷新 `#STATUS`；实测 **~4000 帧 CAN 0 错误**。 |
+| **主控固件（6 轴原版）** [`firmware/arm-ctrl/`](firmware/arm-ctrl/) | `v1.3.2` (`0ac93ea`) 稳定保留 | 修复 TX 令牌泄漏、启用 `AutoBusOff`/`AutoRetransmission`、位时序重构为 `14 TQ (78.6%)`、消除 CAN RX ISR 阻塞打印；栈局部组帧与按轴版本计数；`MoveL` 弧度转换与 FK 可达性校验（`≤ 2.0 mm`）；`Respond()` 与 `UART_TX_BUFFER_SIZE` 扩至 `256 B` 并实时刷新 `#STATUS`；实测 **~4000 帧 CAN 0 错误**。 |
+| **主控固件（5 轴 + 夹爪）** [`firmware/arm-ctrl-5dof/`](firmware/arm-ctrl-5dof/) | 独立目录，编译通过 | 面向 **J1–J5 控姿态 + J6 控机械夹爪** 解耦改造：`User/gripper_config.h` 集中占位 4 项机械参数（实测后改 1 个文件即可）；`MoveJ`/`MoveL`/`!HOME`/`!RESET` 冻结 J6；新增 `#GRIP` / `#GRIP_WIDTH` / `#RELEASE` / `#GRIP_CFG`；`SetCurrentLimitTransient()` 仅写 RAM 保护驱动板 Flash。 |
 | **驱动板固件** [`firmware/motor-driver/`](firmware/motor-driver/) | `edd6666` **6/6 板已刷** | 链接脚本锁死 `FLASH LENGTH = 95K`，硬保护 `0x08017C00` MT6816 校准表与 `0x0801FC00` EEPROM；启用 `AutoBusOff`/`AutoRetransmission` 与硬件双 16-bit 过滤器；`BASEPRI` 短临界区非阻塞入箱（零干扰 20 kHz `TIM4` 闭环）；移除 ISR 阻塞与 `Error_Handler()`；补回老师版遗漏的 `motionPlanner.AttachConfig()`（根治 LED1 双闪不到位）；**当场验证 `M1↔M2` 排线重插不断电热恢复 `6/6 ONLINE`**。 |
 | **云端与边缘** [`cloud/onenet_demo/`](cloud/onenet_demo/) | `eb2f93d..fe447de` 已上线 | 极简深灰工业中控台（PC 一屏 `100vh` / 手机 H5 自适应），4:3 无黑边实时画面 + 左上角单处 `FPS/延迟/KB` HUD；支持 `J1–J6` 选轴、逆解坐标 `@x,y,z,a,b,c` 与 `#GETLPOS`、防翻腕姿态预设与安全设零点；边缘端 `nmcli` 永久根治 `usb0` 抢路由、`systemd` 双自启、修复 Python 3.9 `termios.error` 串口热插拔自愈。 |
 | **1:1 仿真** [`sim/`](sim/) | [`sim-v1.0` Release](https://github.com/657rush/SmartSort/releases/tag/sim-v1.0) | 基于木子晓汶一代 CAD 网格构建，原生 OpenGL `SetParent` 嵌入真单窗口 **60 fps** 渲染；内置 10 Hz 虚拟俯拍摄像头（位姿可拖拽与持久化）；提供 Windows 免安装便携包（解压即用），自动适配中文路径缓存。 |
@@ -110,7 +111,8 @@ flowchart LR
 SmartSort/
 ├── .github/ISSUE_TEMPLATE/      # 故障报告与工程任务中文模板
 ├── firmware/
-│   ├── arm-ctrl/                # STM32F405 主控固件（v1.3.2，基于木子一代演进）
+│   ├── arm-ctrl/                # STM32F405 主控固件（6 轴完整原版，v1.3.2）
+│   ├── arm-ctrl-5dof/           # STM32F405 主控固件（5 轴姿态 + J6 机械夹爪解耦版）
 │   └── motor-driver/            # STM32F103 驱动板稳定版固件（6/6 通用，95KB Flash 保护）
 ├── cloud/
 │   ├── onenet_demo/             # OneNET 网页中控台、MQTT 边缘桥接、纯转发推流与物模型
@@ -124,6 +126,7 @@ SmartSort/
 ### 核心文档直达
 
 - [系统功能与架构设计文档](docs/系统功能与架构设计文档.md) — 端-边-云总体设计、Topic/API/表结构规范
+- [5 轴 + J6 夹爪固件说明 (`arm-ctrl-5dof`)](firmware/arm-ctrl-5dof/README_5DOF.md) — 4 项占位参数替换、解耦差异与夹爪指令
 - [主控串口命令手册（v1.3.2）](docs/主控串口命令手册.md) — 全量 USART1 指令、标定流程与 `#CAN_STAT` 诊断
 - [OneNET 配置与物模型指南](cloud/onenet_demo/OneNET配置与物模型指南.md) — 平台配置、物模型导入与部署说明
 - [ESP32-S3-CAM 采集固件说明](vision/esp32-s3-cam/README.md) — 配网、`/stream` 与 `/capture` 接口说明

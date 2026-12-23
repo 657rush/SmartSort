@@ -86,3 +86,12 @@ else:
         ONENET_MODE = "real"
     else:
         ONENET_MODE = "mock"
+
+# ======================== J6 机械夹爪参数 [待实测后直接替换] ========================
+# 与 firmware/arm-ctrl-5dof/User/gripper_config.h 保持一致，也可在 .env 中直接覆盖。
+GRIPPER_MIN_DEG = float(os.environ.get("GRIPPER_MIN_DEG", "-30"))
+GRIPPER_MAX_DEG = float(os.environ.get("GRIPPER_MAX_DEG", "720"))
+GRIPPER_OPEN_WIDTH_MM = float(os.environ.get("GRIPPER_OPEN_WIDTH_MM", "40"))
+GRIPPER_MM_PER_REV = float(os.environ.get("GRIPPER_MM_PER_REV", "10"))
+GRIPPER_LENGTH_MM = float(os.environ.get("GRIPPER_LENGTH_MM", "60"))
+GRIPPER_DEFAULT_CURRENT_A = float(os.environ.get("GRIPPER_DEFAULT_CURRENT_A", "0.45"))

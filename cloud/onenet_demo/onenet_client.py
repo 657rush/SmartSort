@@ -15,6 +15,8 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode
 from urllib.request import Request, urlopen
 
+import config
+
 # Safe poses matching SmartSort firmware (REST_POSE / L_HOME)
 HOME_POSE = {"j1": 0.0, "j2": 0.0, "j3": 90.0, "j4": 0.0, "j5": 0.0, "j6": 0.0}
 REST_POSE = {"j1": 0.0, "j2": -73.0, "j3": 180.0, "j4": 0.0, "j5": 0.0, "j6": 0.0}
@@ -301,6 +303,28 @@ class MockOneNetClient:
             self._state["last_reply"] = "ok REBOOTING motors + controller... (mock)"
         elif upper == "#GETLPOS":
             self._state["last_reply"] = "ok 222.00 0.00 307.00 0.00 0.00 0.00"
+        elif upper == "#GRIP_CFG":
+            w = config.GRIPPER_OPEN_WIDTH_MM
+            r = config.GRIPPER_MM_PER_REV
+            m = config.GRIPPER_MAX_DEG
+            l = config.GRIPPER_LENGTH_MM
+            self._state["last_reply"] = f"ok GRIP_CFG W0={w:.1f}mm MM_PER_REV={r:.2f} MAX_DEG={m:.1f} L_GRIP={l:.1f}mm TOTAL_WRIST={72.0 + l:.1f}mm"
+        elif upper.startswith("#GRIP"):
+            if not self._state["arm_enable"]:
+                self._state["last_reply"] = "err arm disabled (send !START first)"
+            else:
+                parts = upper.split()
+                deg = float(parts[1]) if len(parts) >= 2 else config.GRIPPER_MAX_DEG
+                cur = float(parts[2]) if len(parts) >= 3 else config.GRIPPER_DEFAULT_CURRENT_A
+                deg = round(max(0.0, min(config.GRIPPER_MAX_DEG, deg)), 1)
+                self._state["j6"] = deg
+                self._state["last_reply"] = f"ok GRIP_OK deg={deg:.1f} cur={cur:.2f}A (mock)"
+        elif upper.startswith("#RELEASE"):
+            if not self._state["arm_enable"]:
+                self._state["last_reply"] = "err arm disabled (send !START first)"
+            else:
+                self._state["j6"] = 0.0
+                self._state["last_reply"] = "ok RELEASE deg=0.0 (mock)"
         elif upper.startswith("@"):
             if not self._state["arm_enable"]:
                 self._state["last_reply"] = "err arm disabled (send !START first)"
@@ -311,7 +335,8 @@ class MockOneNetClient:
             m = re.match(r"^#SET_ANGLE\s+([1-6])\s+(-?\d+(?:\.\d+)?)$", upper)
             if m:
                 node = int(m.group(1))
-                angle = round(max(-180.0, min(180.0, float(m.group(2)))), 1)
+                lo, hi = (config.GRIPPER_MIN_DEG, config.GRIPPER_MAX_DEG) if node == 6 else (-180.0, 180.0)
+                angle = round(max(lo, min(hi, float(m.group(2)))), 1)
                 if not self._state["arm_enable"]:
                     self._state["last_reply"] = "err arm disabled (send !START first)"
                 else:

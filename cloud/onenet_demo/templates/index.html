@@ -609,7 +609,7 @@
             <div class="joint-val num" id="jv-5">0.0°</div>
           </button>
           <button type="button" class="joint-btn" data-node="6" onclick="selectNode(6)">
-            <div class="joint-lbl">J6 末端</div>
+            <div class="joint-lbl">J6 夹爪</div>
             <div class="joint-val num" id="jv-6">0.0°</div>
           </button>
         </div>
@@ -624,6 +624,10 @@
           <button type="button" class="btn btn-sm" onclick="nudgeAngle(5)">+5°</button>
           <button type="button" class="btn btn-sm" onclick="nudgeAngle(15)">+15°</button>
           <button type="button" class="btn btn-sm btn-accent step-exec" onclick="sendJointMove()">执行</button>
+        </div>
+        <div class="step-line" id="gripper-quick" style="display:none;margin-top:6px;">
+          <button type="button" class="btn btn-sm" style="flex:1" onclick="sendCmd({action:'release'}, '夹爪全开')">全开 (#RELEASE)</button>
+          <button type="button" class="btn btn-sm btn-accent" style="flex:1" onclick="sendGrip()">力控夹紧 (#GRIP)</button>
         </div>
       </section>
 
@@ -673,7 +677,10 @@
 <script>
 const BASE_STREAM_URL = {{ video_stream_url | tojson }};
 const DEVICE_NAME = {{ device_name | tojson }};
-const JOINT_NAMES = {1:'J1 底座', 2:'J2 大臂', 3:'J3 小臂', 4:'J4 腕旋', 5:'J5 腕仰', 6:'J6 末端'};
+const GRIPPER_MIN_DEG = {{ gripper_min_deg | tojson }};
+const GRIPPER_MAX_DEG = {{ gripper_max_deg | tojson }};
+const GRIPPER_DEFAULT_CUR = {{ gripper_default_current | tojson }};
+const JOINT_NAMES = {1:'J1 底座', 2:'J2 大臂', 3:'J3 小臂', 4:'J4 腕旋', 5:'J5 腕仰', 6:'J6 夹爪'};
 let selectedNode = 1;
 let currentJoints = {1:0, 2:0, 3:0, 4:0, 5:0, 6:0};
 let lastDeviceReply = '';
@@ -694,19 +701,35 @@ function setToast(text, level){
   el.className = 'toast' + (level ? ' ' + level : '');
 }
 
+function axisLimits(node){
+  return node === 6 ? [GRIPPER_MIN_DEG, GRIPPER_MAX_DEG] : [-180, 180];
+}
+
 function selectNode(node){
   selectedNode = node;
   document.getElementById('active-axis-lbl').textContent = `当前：${JOINT_NAMES[node] || 'J' + node}`;
   document.querySelectorAll('.joint-btn').forEach(el => {
     el.classList.toggle('active', Number(el.dataset.node) === node);
   });
+  const [lo, hi] = axisLimits(node);
+  const r = document.getElementById('angle-range');
+  const inp = document.getElementById('angle-input');
+  r.min = String(lo); r.max = String(hi);
+  inp.min = String(lo); inp.max = String(hi);
+  document.getElementById('gripper-quick').style.display = node === 6 ? 'flex' : 'none';
   syncAngle(currentJoints[node] ?? 0);
 }
 
 function syncAngle(val){
-  const v = Math.max(-180, Math.min(180, Number(val) || 0));
+  const [lo, hi] = axisLimits(selectedNode);
+  const v = Math.max(lo, Math.min(hi, Number(val) || 0));
   document.getElementById('angle-range').value = String(v);
   document.getElementById('angle-input').value = String(v);
+}
+
+function sendGrip(){
+  const angle = Math.max(0, Math.min(GRIPPER_MAX_DEG, Number(document.getElementById('angle-input').value) || GRIPPER_MAX_DEG));
+  sendCmd({action:'grip', angle, current:GRIPPER_DEFAULT_CUR}, `力控夹紧 ${angle}°`);
 }
 
 function nudgeAngle(delta){

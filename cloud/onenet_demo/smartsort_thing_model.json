@@ -169,17 +169,17 @@
     },
     {
       "identifier": "j6",
-      "name": "J6关节角",
+      "name": "J6夹爪角",
       "functionMode": "property",
       "functionType": "u",
       "accessMode": "r",
       "required": false,
-      "desc": "末端旋转角度",
+      "desc": "末端夹爪驱动角度（0°=全开，正角=夹紧）",
       "dataType": {
         "type": "float",
         "specs": {
-          "min": "-180",
-          "max": "180",
+          "min": "-30",
+          "max": "3600",
           "step": "0.1",
           "unit": "度/°"
         }
