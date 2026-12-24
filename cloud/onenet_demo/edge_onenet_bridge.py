@@ -264,13 +264,7 @@ def main() -> None:
         sys.exit(1)
 
     res = f"products/{pid}/devices/{dev}"
-    password = generate_token(
-        res=res,
-        access_key=key,
-        version="2018-10-31",
-        expiration=86400,
-        method=config.ONENET_SIGN_METHOD,
-    )
+    token_ttl = 365 * 86400
 
     topic_set = f"$sys/{pid}/{dev}/thing/property/set"
     topic_set_reply = f"$sys/{pid}/{dev}/thing/property/set_reply"
@@ -286,7 +280,20 @@ def main() -> None:
         )
     else:
         client = mqtt.Client(client_id=dev, protocol=mqtt.MQTTv311)
-    client.username_pw_set(username=pid, password=password)
+
+    conn_state = {"connected": False}
+
+    def refresh_mqtt_auth() -> None:
+        password = generate_token(
+            res=res,
+            access_key=key,
+            version="2018-10-31",
+            expiration=token_ttl,
+            method=config.ONENET_SIGN_METHOD,
+        )
+        client.username_pw_set(username=pid, password=password)
+
+    refresh_mqtt_auth()
 
     def publish_properties(reason: str = "periodic") -> None:
         payload = {
@@ -300,9 +307,19 @@ def main() -> None:
     def on_connect(cli, userdata, flags, rc):
         print(f"[MQTT] connected rc={rc} broker={config.ONENET_MQTT_HOST}:{config.ONENET_MQTT_PORT}", flush=True)
         if rc == 0:
+            conn_state["connected"] = True
             cli.subscribe(topic_set, qos=1)
             print(f"[MQTT] subscribed {topic_set}", flush=True)
             publish_properties("online")
+        else:
+            conn_state["connected"] = False
+            print(f"[MQTT] auth/connect rejected rc={rc}, refreshing token...", flush=True)
+            refresh_mqtt_auth()
+
+    def on_disconnect(cli, userdata, rc):
+        conn_state["connected"] = False
+        print(f"[MQTT] disconnected rc={rc}, refreshing token...", flush=True)
+        refresh_mqtt_auth()
 
     def on_message(cli, userdata, msg):
         raw = msg.payload.decode("utf-8", errors="replace")
@@ -332,14 +349,25 @@ def main() -> None:
         publish_properties("cmd_ack")
 
     client.on_connect = on_connect
+    client.on_disconnect = on_disconnect
     client.on_message = on_message
-    client.connect(config.ONENET_MQTT_HOST, config.ONENET_MQTT_PORT, keepalive=60)
+    try:
+        client.connect(config.ONENET_MQTT_HOST, config.ONENET_MQTT_PORT, keepalive=60)
+    except Exception as exc:
+        print(f"[MQTT] initial connect failed ({exc}), will retry in loop", flush=True)
     client.loop_start()
 
     try:
         while True:
             time.sleep(max(2.0, args.interval))
-            publish_properties("periodic")
+            if conn_state["connected"]:
+                publish_properties("periodic")
+            else:
+                refresh_mqtt_auth()
+                try:
+                    client.reconnect()
+                except Exception as exc:
+                    print(f"[MQTT] reconnect failed ({exc}), retrying...", flush=True)
     except KeyboardInterrupt:
         print("\n[EXIT] stopping bridge...", flush=True)
     finally:
