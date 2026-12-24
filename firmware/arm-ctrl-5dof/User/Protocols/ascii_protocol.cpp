@@ -480,7 +480,7 @@ void OnUart1AsciiCmd(const char* _cmd, size_t _len, StreamSink &_responseChannel
                     Respond(_responseChannel, "ok GRIP_OK deg=%.1f cur=%.2fA width=%.1fmm\r\n",
                             endDeg, endCur, GripperConfig::DegToWidthMm(endDeg));
                 else if (r == DummyRobot::GRIP_EMPTY)
-                    Respond(_responseChannel, "warn GRIP_EMPTY deg=%.1f cur=%.2fA\r\n", endDeg, endCur);
+                    Respond(_responseChannel, "ok GRIP_EMPTY deg=%.1f cur=%.2fA\r\n", endDeg, endCur);
                 else
                     Respond(_responseChannel, "error GRIP code=%d deg=%.1f cur=%.2fA\r\n", (int)r, endDeg, endCur);
             }
@@ -495,7 +495,7 @@ void OnUart1AsciiCmd(const char* _cmd, size_t _len, StreamSink &_responseChannel
                 Respond(_responseChannel, "ok GRIP_OK deg=%.1f cur=%.2fA width=%.1fmm\r\n",
                         endDeg, endCur, GripperConfig::DegToWidthMm(endDeg));
             else if (r == DummyRobot::GRIP_EMPTY)
-                Respond(_responseChannel, "warn GRIP_EMPTY deg=%.1f cur=%.2fA\r\n", endDeg, endCur);
+                Respond(_responseChannel, "ok GRIP_EMPTY deg=%.1f cur=%.2fA\r\n", endDeg, endCur);
             else
                 Respond(_responseChannel, "error GRIP code=%d deg=%.1f cur=%.2fA\r\n", (int)r, endDeg, endCur);
         } else if (s.find("RELEASE") != std::string::npos)

@@ -572,18 +572,28 @@ DummyRobot::GripResult DummyRobot::Grip(float targetDeg, float currentLimitA,
 {
     if (!IsEnabled())
         return GRIP_NOT_ENABLED;
-    if (!IsMotorOnline(6))
-        return GRIP_OFFLINE;
-
-    if (targetDeg < 0.0f) targetDeg = 0.0f;
-    if (targetDeg > GripperConfig::MAX_CLOSE_DEG) targetDeg = GripperConfig::MAX_CLOSE_DEG;
-    if (currentLimitA < 0.15f) currentLimitA = 0.15f;
-    if (currentLimitA > 1.5f) currentLimitA = 1.5f;
 
     CtrlStepMotor* gripper = motorJ[6];
     extern volatile bool g_can_rx_verbose;
     bool prevVerbose = g_can_rx_verbose;
     g_can_rx_verbose = false;
+
+    // 先单播探测一次 J6，避免空闲超过 2s 后 lastRxTick 过期误判 GRIP_OFFLINE
+    uint32_t probeRev = gripper->angleRevision;
+    gripper->UpdateAngle();
+    uint32_t probeStart = HAL_GetTick();
+    while (gripper->angleRevision == probeRev && (HAL_GetTick() - probeStart) < 60)
+        osDelay(1);
+    if (!IsMotorOnline(6))
+    {
+        g_can_rx_verbose = prevVerbose;
+        return GRIP_OFFLINE;
+    }
+
+    if (targetDeg < 0.0f) targetDeg = 0.0f;
+    if (targetDeg > GripperConfig::MAX_CLOSE_DEG) targetDeg = GripperConfig::MAX_CLOSE_DEG;
+    if (currentLimitA < 0.15f) currentLimitA = 0.15f;
+    if (currentLimitA > 1.5f) currentLimitA = 1.5f;
 
     // 仅写 RAM 限流，避免高频抓取擦损驱动板 Flash
     gripper->SetCurrentLimitTransient(currentLimitA);
@@ -681,16 +691,26 @@ DummyRobot::GripResult DummyRobot::Release(float openDeg, float* outDeg)
 {
     if (!IsEnabled())
         return GRIP_NOT_ENABLED;
-    if (!IsMotorOnline(6))
-        return GRIP_OFFLINE;
-
-    if (openDeg < GripperConfig::MIN_ANGLE_DEG) openDeg = GripperConfig::MIN_ANGLE_DEG;
-    if (openDeg > GripperConfig::MAX_CLOSE_DEG) openDeg = GripperConfig::MAX_CLOSE_DEG;
 
     CtrlStepMotor* gripper = motorJ[6];
     extern volatile bool g_can_rx_verbose;
     bool prevVerbose = g_can_rx_verbose;
     g_can_rx_verbose = false;
+
+    // 先单播探测一次 J6，避免空闲超过 2s 后 lastRxTick 过期误判 GRIP_OFFLINE
+    uint32_t probeRev = gripper->angleRevision;
+    gripper->UpdateAngle();
+    uint32_t probeStart = HAL_GetTick();
+    while (gripper->angleRevision == probeRev && (HAL_GetTick() - probeStart) < 60)
+        osDelay(1);
+    if (!IsMotorOnline(6))
+    {
+        g_can_rx_verbose = prevVerbose;
+        return GRIP_OFFLINE;
+    }
+
+    if (openDeg < GripperConfig::MIN_ANGLE_DEG) openDeg = GripperConfig::MIN_ANGLE_DEG;
+    if (openDeg > GripperConfig::MAX_CLOSE_DEG) openDeg = GripperConfig::MAX_CLOSE_DEG;
 
     gripper->SetCurrentLimitTransient(GripperConfig::DEFAULT_CURRENT_A);
     osDelay(5);

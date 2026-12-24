@@ -68,8 +68,8 @@ namespace GripperConfig
     /** 夹紧/松开最大等待超时 (ms)（适配 11.67 圈全行程） */
     constexpr uint32_t GRIP_TIMEOUT_MS = 8000U;
 
-    /** 夹爪运行默认速度限制 (rps)（4 rps 下全行程约 3 秒） */
-    constexpr float GRIP_VEL_RPS = 4.0f;
+    /** 夹爪运行默认速度限制 (rps)（6 rps 下全行程 11.67 圈约 2.1 秒，适配边缘 4s 超时） */
+    constexpr float GRIP_VEL_RPS = 6.0f;
 
     // ======================== 开口宽度 ↔ 角度（7 点分段线性插值） ========================
 
