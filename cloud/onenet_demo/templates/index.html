@@ -618,11 +618,11 @@
           <input id="angle-input" class="field angle-box num" type="number" min="-180" max="180" step="0.5" value="0" aria-label="目标角度数值" oninput="syncAngle(this.value)">
         </div>
         <div class="step-line num">
-          <button type="button" class="btn btn-sm" onclick="nudgeAngle(-15)">-15°</button>
-          <button type="button" class="btn btn-sm" onclick="nudgeAngle(-5)">-5°</button>
+          <button type="button" class="btn btn-sm" id="step-b0" onclick="nudgeAngle(currentSteps[0])">-15°</button>
+          <button type="button" class="btn btn-sm" id="step-b1" onclick="nudgeAngle(currentSteps[1])">-5°</button>
           <button type="button" class="btn btn-sm" onclick="syncAngle(0)">0°</button>
-          <button type="button" class="btn btn-sm" onclick="nudgeAngle(5)">+5°</button>
-          <button type="button" class="btn btn-sm" onclick="nudgeAngle(15)">+15°</button>
+          <button type="button" class="btn btn-sm" id="step-b2" onclick="nudgeAngle(currentSteps[2])">+5°</button>
+          <button type="button" class="btn btn-sm" id="step-b3" onclick="nudgeAngle(currentSteps[3])">+15°</button>
           <button type="button" class="btn btn-sm btn-accent step-exec" onclick="sendJointMove()">执行</button>
         </div>
         <div class="step-line" id="gripper-quick" style="display:none;margin-top:6px;">
@@ -642,7 +642,7 @@
         <div class="ik-grid num">
           <label class="ik-cell"><span class="ik-lbl">X (mm)</span><input id="ik-x" class="field ik-input" type="number" step="1" min="-500" max="500" value="200"></label>
           <label class="ik-cell"><span class="ik-lbl">Y (mm)</span><input id="ik-y" class="field ik-input" type="number" step="1" min="-500" max="500" value="0"></label>
-          <label class="ik-cell"><span class="ik-lbl">Z (mm)</span><input id="ik-z" class="field ik-input" type="number" step="1" min="-500" max="500" value="160"></label>
+          <label class="ik-cell"><span class="ik-lbl">Z (mm)</span><input id="ik-z" class="field ik-input" type="number" step="1" min="-500" max="500" value="50"></label>
           <label class="ik-cell"><span class="ik-lbl">A (°)</span><input id="ik-a" class="field ik-input" type="number" step="1" min="-180" max="180" value="180"></label>
           <label class="ik-cell"><span class="ik-lbl">B (°)</span><input id="ik-b" class="field ik-input" type="number" step="1" min="-180" max="180" value="0"></label>
           <label class="ik-cell"><span class="ik-lbl">C (°)</span><input id="ik-c" class="field ik-input" type="number" step="1" min="-180" max="180" value="180"></label>
@@ -682,6 +682,7 @@ const GRIPPER_MAX_DEG = {{ gripper_max_deg | tojson }};
 const GRIPPER_DEFAULT_CUR = {{ gripper_default_current | tojson }};
 const JOINT_NAMES = {1:'J1 底座', 2:'J2 大臂', 3:'J3 小臂', 4:'J4 腕旋', 5:'J5 腕仰', 6:'J6 夹爪'};
 let selectedNode = 1;
+let currentSteps = [-15, -5, 5, 15];
 let currentJoints = {1:0, 2:0, 3:0, 4:0, 5:0, 6:0};
 let lastDeviceReply = '';
 
@@ -716,6 +717,11 @@ function selectNode(node){
   const inp = document.getElementById('angle-input');
   r.min = String(lo); r.max = String(hi);
   inp.min = String(lo); inp.max = String(hi);
+  currentSteps = node === 6 ? [-360, -90, 90, 360] : [-15, -5, 5, 15];
+  ['step-b0','step-b1','step-b2','step-b3'].forEach((id, i) => {
+    const v = currentSteps[i];
+    document.getElementById(id).textContent = (v > 0 ? '+' : '') + v + '°';
+  });
   document.getElementById('gripper-quick').style.display = node === 6 ? 'flex' : 'none';
   syncAngle(currentJoints[node] ?? 0);
 }

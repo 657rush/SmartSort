@@ -213,7 +213,7 @@ class ArmExecutor:
             self.state["nodes_online"] = "1,2,3,4,5,6"
             return "ok online=1,2,3,4,5,6 (mock)"
         g_min = float(os.environ.get("GRIPPER_MIN_DEG", "-30"))
-        g_max = float(os.environ.get("GRIPPER_MAX_DEG", "720"))
+        g_max = float(os.environ.get("GRIPPER_MAX_DEG", "4160"))
         g_cur = float(os.environ.get("GRIPPER_DEFAULT_CURRENT_A", "0.45"))
         if upper == "#GRIP_CFG":
             return f"ok GRIP_CFG MAX_DEG={g_max:.1f} (mock)"
