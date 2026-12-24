@@ -305,16 +305,15 @@ class MockOneNetClient:
             self._state["last_reply"] = "ok 222.00 0.00 307.00 0.00 0.00 0.00"
         elif upper == "#GRIP_CFG":
             w = config.GRIPPER_OPEN_WIDTH_MM
-            r = config.GRIPPER_MM_PER_REV
             m = config.GRIPPER_MAX_DEG
             l = config.GRIPPER_LENGTH_MM
-            self._state["last_reply"] = f"ok GRIP_CFG W0={w:.1f}mm MM_PER_REV={r:.2f} MAX_DEG={m:.1f} L_GRIP={l:.1f}mm TOTAL_WRIST={72.0 + l:.1f}mm"
+            self._state["last_reply"] = f"ok GRIP_CFG ZERO=CLOSED(0deg) W_MAX={w:.1f}mm MAX_OPEN={m:.1f} L_GRIP={l:.1f}mm TOTAL_WRIST={72.0 + l:.1f}mm"
         elif upper.startswith("#GRIP"):
             if not self._state["arm_enable"]:
                 self._state["last_reply"] = "err arm disabled (send !START first)"
             else:
                 parts = upper.split()
-                deg = float(parts[1]) if len(parts) >= 2 else config.GRIPPER_MAX_DEG
+                deg = float(parts[1]) if len(parts) >= 2 else 0.0
                 cur = float(parts[2]) if len(parts) >= 3 else config.GRIPPER_DEFAULT_CURRENT_A
                 deg = round(max(0.0, min(config.GRIPPER_MAX_DEG, deg)), 1)
                 self._state["j6"] = deg
@@ -323,8 +322,11 @@ class MockOneNetClient:
             if not self._state["arm_enable"]:
                 self._state["last_reply"] = "err arm disabled (send !START first)"
             else:
-                self._state["j6"] = 0.0
-                self._state["last_reply"] = "ok RELEASE deg=0.0 (mock)"
+                parts = upper.split()
+                deg = float(parts[1]) if len(parts) >= 2 else config.GRIPPER_MAX_DEG
+                deg = round(max(0.0, min(config.GRIPPER_MAX_DEG, deg)), 1)
+                self._state["j6"] = deg
+                self._state["last_reply"] = f"ok RELEASE deg={deg:.1f} (mock)"
         elif upper.startswith("@"):
             if not self._state["arm_enable"]:
                 self._state["last_reply"] = "err arm disabled (send !START first)"

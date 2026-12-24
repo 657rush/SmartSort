@@ -88,9 +88,9 @@ DummyRobot::DummyRobot(CAN_HandleTypeDef* _hcan) :
     motorJ[3] = new CtrlStepMotor(_hcan, 3, false, 50, 35, 180);
     motorJ[4] = new CtrlStepMotor(_hcan, 4, true, 50, -180, 180);
     motorJ[5] = new CtrlStepMotor(_hcan, 5, true, 50, -120, 120);
-    // 5 轴姿态 + J6 机械夹爪解耦版：参数集中配置于 User/gripper_config.h
-    motorJ[6] = new CtrlStepMotor(_hcan, 6, false, 1,
-                                  GripperConfig::MIN_ANGLE_DEG, GripperConfig::MAX_CLOSE_DEG);
+    // 5 轴姿态 + J6 机械夹爪解耦版：0°=闭合抵住，正角=张开（inverse=true），参数见 User/gripper_config.h
+    motorJ[6] = new CtrlStepMotor(_hcan, 6, true, 1,
+                                  GripperConfig::MIN_ANGLE_DEG, GripperConfig::MAX_OPEN_DEG);
     hand = new DummyHand(_hcan, 7);
 
     dof6Solver = new DOF6Kinematic(0.109f, 0.035f, 0.146f, 0.115f, 0.052f,
@@ -591,7 +591,7 @@ DummyRobot::GripResult DummyRobot::Grip(float targetDeg, float currentLimitA,
     }
 
     if (targetDeg < 0.0f) targetDeg = 0.0f;
-    if (targetDeg > GripperConfig::MAX_CLOSE_DEG) targetDeg = GripperConfig::MAX_CLOSE_DEG;
+    if (targetDeg > GripperConfig::MAX_OPEN_DEG) targetDeg = GripperConfig::MAX_OPEN_DEG;
     if (currentLimitA < 0.15f) currentLimitA = 0.15f;
     if (currentLimitA > 1.5f) currentLimitA = 1.5f;
 
@@ -606,7 +606,7 @@ DummyRobot::GripResult DummyRobot::Grip(float targetDeg, float currentLimitA,
     float lastDeg = currentJoints.a[5];
     float lastCur = 0.0f;
     float detectCur = currentLimitA * GripperConfig::GRIP_DETECT_RATIO;
-    float emptyThreshold = GripperConfig::MAX_CLOSE_DEG - GripperConfig::EMPTY_MARGIN_DEG;
+    float emptyThreshold = GripperConfig::EMPTY_MARGIN_DEG;
 
     GripResult result = GRIP_TIMEOUT;
 
@@ -647,16 +647,9 @@ DummyRobot::GripResult DummyRobot::Grip(float targetDeg, float currentLimitA,
                 }
                 else if ((HAL_GetTick() - stallSince) >= GripperConfig::STALL_WINDOW_MS)
                 {
-                    if (lastDeg < emptyThreshold)
-                    {
-                        // 夹稳物体后锁定当前位置防堵转过热
-                        gripper->SetAngle(lastDeg - initPose.a[5]);
-                        result = GRIP_OK;
-                    }
-                    else
-                    {
-                        result = GRIP_EMPTY;
-                    }
+                    // 无论夹稳物体还是两指抵住，锁定当前位置防堵转过热
+                    gripper->SetAngle(lastDeg - initPose.a[5]);
+                    result = (lastDeg > emptyThreshold) ? GRIP_OK : GRIP_EMPTY;
                     break;
                 }
             }
@@ -667,7 +660,7 @@ DummyRobot::GripResult DummyRobot::Grip(float targetDeg, float currentLimitA,
 
             if (gripper->state == CtrlStepMotor::FINISH || fabsf(lastDeg - targetDeg) <= 2.0f)
             {
-                if (targetDeg >= emptyThreshold && fabsf(lastCur) < detectCur)
+                if (targetDeg <= emptyThreshold && fabsf(lastCur) < detectCur)
                     result = GRIP_EMPTY;
                 else
                     result = GRIP_OK;
@@ -710,7 +703,7 @@ DummyRobot::GripResult DummyRobot::Release(float openDeg, float* outDeg)
     }
 
     if (openDeg < GripperConfig::MIN_ANGLE_DEG) openDeg = GripperConfig::MIN_ANGLE_DEG;
-    if (openDeg > GripperConfig::MAX_CLOSE_DEG) openDeg = GripperConfig::MAX_CLOSE_DEG;
+    if (openDeg > GripperConfig::MAX_OPEN_DEG) openDeg = GripperConfig::MAX_OPEN_DEG;
 
     gripper->SetCurrentLimitTransient(GripperConfig::DEFAULT_CURRENT_A);
     osDelay(5);

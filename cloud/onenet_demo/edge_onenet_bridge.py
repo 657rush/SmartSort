@@ -216,12 +216,12 @@ class ArmExecutor:
         g_max = float(os.environ.get("GRIPPER_MAX_DEG", "4160"))
         g_cur = float(os.environ.get("GRIPPER_DEFAULT_CURRENT_A", "0.45"))
         if upper == "#GRIP_CFG":
-            return f"ok GRIP_CFG MAX_DEG={g_max:.1f} (mock)"
+            return f"ok GRIP_CFG ZERO=CLOSED(0deg) MAX_OPEN={g_max:.1f} (mock)"
         if upper.startswith("#GRIP"):
             if not self.state["arm_enable"]:
                 return "err disabled (!START first)"
             parts = upper.split()
-            deg = float(parts[1]) if len(parts) >= 2 else g_max
+            deg = float(parts[1]) if len(parts) >= 2 else 0.0
             cur = float(parts[2]) if len(parts) >= 3 else g_cur
             deg = round(max(0.0, min(g_max, deg)), 1)
             self.state["j6"] = deg
@@ -229,8 +229,11 @@ class ArmExecutor:
         if upper.startswith("#RELEASE"):
             if not self.state["arm_enable"]:
                 return "err disabled (!START first)"
-            self.state["j6"] = 0.0
-            return "ok RELEASE deg=0.0 (mock)"
+            parts = upper.split()
+            deg = float(parts[1]) if len(parts) >= 2 else g_max
+            deg = round(max(0.0, min(g_max, deg)), 1)
+            self.state["j6"] = deg
+            return f"ok RELEASE deg={deg:.1f} (mock)"
         m = re.match(r"^#SET_ANGLE\s+([1-6])\s+(-?\d+(?:\.\d+)?)$", upper)
         if m:
             node = int(m.group(1))

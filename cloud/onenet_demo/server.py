@@ -263,7 +263,7 @@ def api_arm_cmd():
         }
     elif action == "grip":
         try:
-            angle = float(data.get("angle", config.GRIPPER_MAX_DEG))
+            angle = float(data.get("angle", 0.0))
             current = float(data.get("current", config.GRIPPER_DEFAULT_CURRENT_A))
         except (TypeError, ValueError):
             return jsonify({"ok": False, "error": "angle and current must be numbers"}), 400
@@ -271,7 +271,12 @@ def api_arm_cmd():
         current = max(0.15, min(1.5, round(current, 2)))
         params = {"arm_cmd": f"#GRIP {angle:.1f} {current:.2f}"}
     elif action == "release":
-        params = {"arm_cmd": "#RELEASE 0"}
+        try:
+            angle = float(data.get("angle", config.GRIPPER_MAX_DEG))
+        except (TypeError, ValueError):
+            return jsonify({"ok": False, "error": "angle must be a number"}), 400
+        angle = max(0.0, min(config.GRIPPER_MAX_DEG, round(angle, 1)))
+        params = {"arm_cmd": f"#RELEASE {angle:.1f}"}
     elif action == "get_pose":
         params = {"arm_cmd": "#GETLPOS"}
     elif action == "move_pose":

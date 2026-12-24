@@ -24,6 +24,7 @@
 #include "cmsis_os.h"
 #include "6dof_kinematic.h"
 #include "ctrl_step.hpp"
+#include "gripper_config.h"
 #include "string"
 #define ALL 0  ///< 广播节点ID，用于同时控制所有电机
 
@@ -257,8 +258,8 @@ public:
     GripResult Grip(float targetDeg, float currentLimitA,
                     float* outDeg = nullptr, float* outCurrent = nullptr);
 
-    /** 夹爪松开至目标开角（默认 0° 全开并恢复默认电流） */
-    GripResult Release(float openDeg = 0.0f, float* outDeg = nullptr);
+    /** 夹爪松开至目标开角（默认 MAX_OPEN_DEG=4160° 全开并恢复默认电流） */
+    GripResult Release(float openDeg = GripperConfig::MAX_OPEN_DEG, float* outDeg = nullptr);
 
     /** 重启所有电机和MCU */
     void Reboot();

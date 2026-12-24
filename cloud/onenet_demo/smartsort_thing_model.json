@@ -174,7 +174,7 @@
       "functionType": "u",
       "accessMode": "r",
       "required": false,
-      "desc": "末端夹爪驱动角度（0°=全开，正角=夹紧）",
+      "desc": "末端夹爪驱动角度（0°=闭合抵住，正角=张开）",
       "dataType": {
         "type": "float",
         "specs": {

@@ -734,8 +734,8 @@ function syncAngle(val){
 }
 
 function sendGrip(){
-  const angle = Math.max(0, Math.min(GRIPPER_MAX_DEG, Number(document.getElementById('angle-input').value) || GRIPPER_MAX_DEG));
-  sendCmd({action:'grip', angle, current:GRIPPER_DEFAULT_CUR}, `力控夹紧 ${angle}°`);
+  // 0°=闭合抵住，力控夹紧固定朝 0° 限流闭合
+  sendCmd({action:'grip', angle:0, current:GRIPPER_DEFAULT_CUR}, `力控夹紧 (0°)`);
 }
 
 function nudgeAngle(delta){

@@ -294,10 +294,9 @@ void OnUart1AsciiCmd(const char* _cmd, size_t _len, StreamSink &_responseChannel
         else if (s_pre.find("GRIP_CFG") != std::string::npos)
         {
             Respond(_responseChannel,
-                    "ok GRIP_CFG W0=%.1fmm MM_PER_REV=%.2f MAX_DEG=%.1f L_GRIP=%.1fmm TOTAL_WRIST=%.1fmm\r\n",
+                    "ok GRIP_CFG ZERO=CLOSED(0deg) W_MAX=%.1fmm MAX_OPEN=%.1f L_GRIP=%.1fmm TOTAL_WRIST=%.1fmm\r\n",
                     GripperConfig::OPEN_WIDTH_MM,
-                    GripperConfig::MM_PER_REV,
-                    GripperConfig::MAX_CLOSE_DEG,
+                    GripperConfig::MAX_OPEN_DEG,
                     GripperConfig::LENGTH_MM,
                     GripperConfig::TOTAL_WRIST_M * 1000.0f);
             return;
@@ -486,7 +485,8 @@ void OnUart1AsciiCmd(const char* _cmd, size_t _len, StreamSink &_responseChannel
             }
         } else if (s.find("GRIP") != std::string::npos)
         {
-            float targetDeg = GripperConfig::MAX_CLOSE_DEG;
+            // 0°=闭合抵住，#GRIP 默认向 0° 限流闭合
+            float targetDeg = 0.0f;
             float curA = GripperConfig::DEFAULT_GRIP_CUR_A;
             sscanf(_cmd, "#GRIP %f %f", &targetDeg, &curA);
             float endDeg = 0.0f, endCur = 0.0f;
@@ -500,7 +500,8 @@ void OnUart1AsciiCmd(const char* _cmd, size_t _len, StreamSink &_responseChannel
                 Respond(_responseChannel, "error GRIP code=%d deg=%.1f cur=%.2fA\r\n", (int)r, endDeg, endCur);
         } else if (s.find("RELEASE") != std::string::npos)
         {
-            float openDeg = 0.0f;
+            // 默认张开至 MAX_OPEN_DEG (4160°)
+            float openDeg = GripperConfig::MAX_OPEN_DEG;
             sscanf(_cmd, "#RELEASE %f", &openDeg);
             float endDeg = 0.0f;
             DummyRobot::GripResult r = dummy.Release(openDeg, &endDeg);
