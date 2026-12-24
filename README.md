@@ -43,7 +43,7 @@ flowchart LR
         F405["STM32F405 主控<br/>(SmartSort v1.3.2)"]
         CAN["CAN 1 Mbps 菊花链<br/>(同向线→M1 · 反向线级联)"]
         DRV["6× STM32F103 驱动板<br/>(stabilized motor-driver)"]
-        GRIP["J1–J5 姿态 + J6 机械夹爪<br/>(直驱 1:1 · 正角夹紧)"]
+        GRIP["J1–J5 姿态 + J6 机械夹爪<br/>(直驱 1:1 · 0°闭合/+角张开)"]
     end
 
     subgraph DigitalTwin["数字孪生"]
@@ -72,7 +72,7 @@ flowchart LR
 | 模块 | 当前状态 | 关键工程化改进 |
 |---|---|---|
 | **主控固件（6 轴原版）** [`firmware/arm-ctrl/`](firmware/arm-ctrl/) | `v1.3.2` (`0ac93ea`) 稳定保留 | 修复 TX 令牌泄漏、启用 `AutoBusOff`/`AutoRetransmission`、位时序重构为 `14 TQ (78.6%)`、消除 CAN RX ISR 阻塞打印；栈局部组帧与按轴版本计数；`MoveL` 弧度转换与 FK 可达性校验（`≤ 2.0 mm`）；`Respond()` 与 `UART_TX_BUFFER_SIZE` 扩至 `256 B` 并实时刷新 `#STATUS`；实测 **~4000 帧 CAN 0 错误**。 |
-| **主控固件（5 轴 + 夹爪）** [`firmware/arm-ctrl-5dof/`](firmware/arm-ctrl-5dof/) | 独立目录，编译通过 | 面向 **J1–J5 控姿态 + J6 控机械夹爪** 解耦改造：`User/gripper_config.h` 集中占位 4 项机械参数（实测后改 1 个文件即可）；`MoveJ`/`MoveL`/`!HOME`/`!RESET` 冻结 J6；新增 `#GRIP` / `#GRIP_WIDTH` / `#RELEASE` / `#GRIP_CFG`；`SetCurrentLimitTransient()` 仅写 RAM 保护驱动板 Flash。 |
+| **主控固件（5 轴 + 夹爪）** [`firmware/arm-ctrl-5dof/`](firmware/arm-ctrl-5dof/) | `4550cc2` **已烧录实测通过** | 面向 **J1–J5 控姿态 + J6 控机械夹爪** 解耦改造：`User/gripper_config.h` 内置 **7 点实测 LUT**（`0°=闭合抵住 0mm`、`+4160°=全开 ~121.6mm`、`L_grip=80mm`）；`MoveJ`/`MoveL`/`!HOME`/`!RESET` 冻结 J6；`SetCurrentLimitTransient()` 仅写 RAM 保护 Flash；实机验收空夹 `GRIP_EMPTY`、硬物 `21.9mm` 力控停夹及 `@250,0,0` 指尖余量 `~3mm`。 |
 | **驱动板固件** [`firmware/motor-driver/`](firmware/motor-driver/) | `edd6666` **6/6 板已刷** | 链接脚本锁死 `FLASH LENGTH = 95K`，硬保护 `0x08017C00` MT6816 校准表与 `0x0801FC00` EEPROM；启用 `AutoBusOff`/`AutoRetransmission` 与硬件双 16-bit 过滤器；`BASEPRI` 短临界区非阻塞入箱（零干扰 20 kHz `TIM4` 闭环）；移除 ISR 阻塞与 `Error_Handler()`；补回老师版遗漏的 `motionPlanner.AttachConfig()`（根治 LED1 双闪不到位）；**当场验证 `M1↔M2` 排线重插不断电热恢复 `6/6 ONLINE`**。 |
 | **云端与边缘** [`cloud/onenet_demo/`](cloud/onenet_demo/) | `eb2f93d..fe447de` 已上线 | 极简深灰工业中控台（PC 一屏 `100vh` / 手机 H5 自适应），4:3 无黑边实时画面 + 左上角单处 `FPS/延迟/KB` HUD；支持 `J1–J6` 选轴、逆解坐标 `@x,y,z,a,b,c` 与 `#GETLPOS`、防翻腕姿态预设与安全设零点；边缘端 `nmcli` 永久根治 `usb0` 抢路由、`systemd` 双自启、修复 Python 3.9 `termios.error` 串口热插拔自愈。 |
 | **1:1 仿真** [`sim/`](sim/) | [`sim-v1.0` Release](https://github.com/657rush/SmartSort/releases/tag/sim-v1.0) | 基于木子晓汶一代 CAD 网格构建，原生 OpenGL `SetParent` 嵌入真单窗口 **60 fps** 渲染；内置 10 Hz 虚拟俯拍摄像头（位姿可拖拽与持久化）；提供 Windows 免安装便携包（解压即用），自动适配中文路径缓存。 |
@@ -90,7 +90,7 @@ flowchart LR
 | **J3** | 小臂俯仰 | `50` | `false` | 姿态控制（L 形 `90°` / 折叠 `180°`） |
 | **J4** | 腕部旋转 | `50` | `true` | 姿态控制 |
 | **J5** | 腕部俯仰 | `50` | `true` | 姿态控制 |
-| **J6** | **末端机械夹爪** | **`1`**（直驱） | `false` | **正角度夹紧**；当前待测行程后放开云端 `±180°` 限位 |
+| **J6** | **末端机械夹爪** | **`1`**（直驱） | `true` | **`0°` = 闭合抵住（`0mm`），正角张开 `0~4160°`（`~121.6mm`）** |
 
 ### 安全基准位姿
 
@@ -238,8 +238,8 @@ python cam_relay_pusher.py
 - [x] [#2](https://github.com/657rush/SmartSort/issues/2) **OneNET 端-边-云远程示教台**：极简深灰中控台、`systemd` 开机自启与串口热插拔重连
 
 ### `v2.0` 自动分拣与视觉复检闭环（进行中）
-- [ ] [#3](https://github.com/657rush/SmartSort/issues/3) J6 机械夹爪四项行程标定与云端/OneNET `±180°` 限位放开
-- [ ] [#4](https://github.com/657rush/SmartSort/issues/4) 主控 `MoveL` 改造为 5 轴解耦逆解（含夹爪偏置）与 J6 电流环力反馈防损夹持
+- [x] [#3](https://github.com/657rush/SmartSort/issues/3) **J6 机械夹爪四项行程标定与云端/OneNET 限位放开**（`0°=闭合 / +4160°=全开`、`L_grip=80mm`）
+- [x] [#4](https://github.com/657rush/SmartSort/issues/4) **主控 `MoveL` 改造为 5 轴解耦逆解（含夹爪偏置）与 J6 电流环力反馈防损夹持**（已实机验收）
 - [ ] [#5](https://github.com/657rush/SmartSort/issues/5) 锁定 3~4 类真实电子模块实物，自采训练 YOLOv8n 并部署昇腾 NPU (`.om`)
 - [ ] [#6](https://github.com/657rush/SmartSort/issues/6) 单目 9 点手眼标定与搬运后 4 格 ROI 视觉复检闭环状态机
 
