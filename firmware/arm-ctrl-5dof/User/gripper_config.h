@@ -11,7 +11,7 @@
  * - J6 直驱（reduction = 1，逻辑方向 inverse = true）：0° = 闭合抵住 (0mm)，正角度 = 张开。
  * - 7 组标定点：0°→0mm, 600°→20mm, 2400°→76mm, 3480°→107mm,
  *               3840°→116mm, 4020°→120mm, 4200°→122mm。
- * - 逆解桌面触地实测：Z=110mm 时指尖刚好点地 → L_grip = 110.0f mm。
+ * - 逆解实测校准：L_grip=110mm 时 @200,0,50 指尖位于 80mm（偏高 30mm）→ L_grip = 80.0f mm。
  */
 
 namespace GripperConfig
@@ -28,7 +28,7 @@ namespace GripperConfig
     constexpr float MAX_OPEN_DEG = 4160.0f;
 
     /** J6 法兰端面到指尖抓取中心的轴向长度 L_grip (mm) */
-    constexpr float LENGTH_MM = 110.0f;
+    constexpr float LENGTH_MM = 80.0f;
 
     // ======================== 7 点实测分段线性插值标定表（单调递增） ========================
 

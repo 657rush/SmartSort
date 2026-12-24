@@ -660,6 +660,8 @@ DummyRobot::GripResult DummyRobot::Grip(float targetDeg, float currentLimitA,
 
             if (gripper->state == CtrlStepMotor::FINISH || fabsf(lastDeg - targetDeg) <= 2.0f)
             {
+                if (fabsf(lastCur) >= detectCur)
+                    gripper->SetAngle(lastDeg - initPose.a[5]);
                 if (targetDeg <= emptyThreshold && fabsf(lastCur) < detectCur)
                     result = GRIP_EMPTY;
                 else
